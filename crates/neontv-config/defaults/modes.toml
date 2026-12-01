@@ -1,0 +1,104 @@
+# Built-in NeonTV mode profiles.
+#
+# A profile is a partial configuration applied on top of your settings while
+# the mode is active. Redefine or extend any of these in your own
+# neontv.toml under [modes.<name>]; your keys are merged over these.
+#
+#   inherits = "<mode>"          apply that mode's profile first
+#   compose  = { "<path>" = "<mode>" }
+#                                copy a subtree from another mode's result
+#   [modes.<name>.overrides]     the partial configuration itself
+#
+# Overrides may not set `modes` or `general.mode`.
+
+[classic]
+description = "Channel grid: a 4x3 page of animated 16:9 channel tiles with live previews."
+icon = "neontv-mode-classic"
+
+[classic.overrides.shell]
+home = "grid"
+
+[store]
+description = "Homebrew Store: browse, install and update packages from the repos, the AUR and Flatpak."
+icon = "neontv-mode-store"
+
+[store.overrides.shell]
+home = "store"
+
+[store.overrides.grid]
+live_previews = false
+
+[barebones]
+description = "Bare Bones: TTY overlay, window outlines and raw IPC output. No animation, sound or previews."
+icon = "neontv-mode-barebones"
+
+[barebones.overrides.shell]
+home = "tty"
+startup_animation = false
+button_hints = false
+
+[barebones.overrides.animation]
+enabled = false
+
+[barebones.overrides.audio.sfx]
+enabled = false
+
+[barebones.overrides.audio.bgm]
+enabled = false
+
+[barebones.overrides.grid]
+live_previews = false
+wobble = false
+
+[barebones.overrides.theme.background]
+kind = "color"
+animate = false
+
+[barebones.overrides.theme.frame]
+style = "plain"
+glow_intensity = 0.0
+
+[barebones.overrides.cursor]
+tilt = false
+trail = false
+
+[barebones.overrides.windows]
+decorations = "none"
+
+[advanced]
+description = "Advanced: the channel grid with live CPU, GPU, memory and temperature graphs on every tile."
+icon = "neontv-mode-advanced"
+
+[advanced.overrides.shell]
+home = "grid"
+
+[advanced.overrides.telemetry]
+enabled = true
+tile_overlay = true
+metrics = ["cpu", "gpu", "memory", "temperature"]
+
+[expert]
+description = "Expert: Advanced plus frame-time graphs, the live IPC monitor and render debugging."
+icon = "neontv-mode-expert"
+inherits = "advanced"
+
+[expert.overrides.telemetry]
+sample_interval_ms = 250
+metrics = ["cpu", "gpu", "memory", "temperature", "network", "disk", "frame_time"]
+frame_graph = true
+ipc_monitor = true
+
+[expert.overrides.ipc]
+log_traffic = true
+
+[expert.overrides.render.debug]
+fps_overlay = true
+
+[custom]
+description = "Custom: your own mix. By default the classic grid with Advanced telemetry and Bare Bones silence."
+icon = "neontv-mode-custom"
+inherits = "classic"
+
+[custom.compose]
+telemetry = "advanced"
+audio = "barebones"

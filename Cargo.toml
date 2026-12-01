@@ -1,0 +1,56 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/neontv-proto",
+    "crates/neontv-ipc",
+    "crates/neontv-config",
+    "crates/neontv-pkg",
+    "crates/neontv-daemon",
+    "crates/neontvctl",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/SenseiKiller984/DeepCustomania---Desktop-Environment"
+authors = ["NeonTV contributors"]
+
+[workspace.dependencies]
+neontv-proto = { path = "crates/neontv-proto" }
+neontv-ipc = { path = "crates/neontv-ipc" }
+neontv-config = { path = "crates/neontv-config" }
+neontv-pkg = { path = "crates/neontv-pkg" }
+neontv-daemon = { path = "crates/neontv-daemon" }
+
+anyhow = "1.0.100"
+clap = { version = "4.6", features = ["derive", "env"] }
+inotify = "0.11"
+futures-util = { version = "0.3", default-features = false }
+libc = "0.2"
+schemars = { version = "1.2", features = ["preserve_order"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["preserve_order"] }
+serde_path_to_error = "0.1"
+smart-default = "0.7"
+tempfile = "3.27"
+thiserror = "2.0"
+tokio = { version = "1.54", features = ["rt", "net", "io-util", "sync", "time", "macros", "signal", "process", "fs"] }
+toml = { version = "1.2", features = ["preserve_order"] }
+toml_edit = "0.25"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+ureq = { version = "3.5", features = ["json", "platform-verifier"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4

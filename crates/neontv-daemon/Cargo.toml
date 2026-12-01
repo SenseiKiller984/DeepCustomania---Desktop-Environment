@@ -1,0 +1,45 @@
+[package]
+name = "neontv-daemon"
+description = "neontvd: the NeonTV core daemon (IPC hub, live configuration, package jobs)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lib]
+name = "neontv_daemon"
+path = "src/lib.rs"
+
+[[bin]]
+name = "neontvd"
+path = "src/main.rs"
+
+[features]
+# Expose the scripted `fake` package backend (tests, UI development).
+fake-backend = ["neontv-pkg/fake"]
+
+[dependencies]
+neontv-proto.workspace = true
+neontv-ipc.workspace = true
+neontv-config.workspace = true
+neontv-pkg.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+futures-util.workspace = true
+inotify.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+neontv-pkg = { workspace = true, features = ["fake"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

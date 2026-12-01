@@ -1,0 +1,1476 @@
+# NeonTV configuration — every key with its built-in default.
+#
+# Copy what you want to change into ~/.config/neontv/neontv.toml; keys you
+# leave out keep their defaults. Edits apply live: the daemon watches this
+# file and re-validates on save. Full reference: DOCS.md.
+#
+# Generated from the schema by `neontvctl config dump --annotated`;
+# do not edit data/neontv.toml by hand.
+
+# Mode selection, logging and language.
+[general]
+# Active mode profile (a key of `modes`). Switch live with `neontvctl mode set <name>`.
+mode = "classic"
+# Order used by `mode.cycle` (and the default mode-cycle hotkey).
+mode_cycle = [
+    "classic",
+    "store",
+    "barebones",
+    "advanced",
+    "expert",
+    "custom",
+]
+# Log filter for all NeonTV daemons, in `tracing` env-filter syntax (`info`, `neontvd=debug`).
+log_level = "info"
+# UI language as a BCP 47 tag, or `auto` to follow `LANG`.
+language = "auto"
+
+# UNIX socket IPC server limits and debugging.
+[ipc]
+# Socket path. Empty means `$NEONTV_SOCKET`, else `$XDG_RUNTIME_DIR/neontv/neontv.sock`. Changing
+# it re-binds live.
+socket_path = ""
+# Maximum simultaneous client connections.
+max_clients = 128
+# Largest accepted message (one line) in bytes.
+max_message_bytes = 4194304
+# Per-client queue of undelivered events; when full, events are dropped and an `ipc.overflow`
+# event is sent.
+event_queue_limit = 8192
+# How long a routed call waits for its provider before failing.
+provider_timeout_ms = 5000
+# Publish every request and response as an `ipc.traffic` event (used by the Bare Bones overlay and
+# the Expert IPC monitor).
+log_traffic = false
+# Extra user ids allowed to connect besides the daemon's own user.
+allowed_uids = []
+
+# Configuration engine behaviour (hot reload, strictness).
+[engine]
+# Watch configuration files with inotify and apply edits immediately.
+watch = true
+# Quiet period after the last file event before reloading, in milliseconds.
+debounce_ms = 120
+# Reject configuration files that contain unknown keys instead of warning.
+strict = false
+# Load `conf.d/*.toml` drop-ins after the main file, in lexical order.
+conf_d = true
+
+# Top-level shell behaviour: which surface is "home" and start-up flow.
+[shell]
+# Surface shown when nothing is focused and when "home" is pressed. One of: grid, store, tty.
+home = "grid"
+# Play the start-up animation and sound when the session starts.
+startup_animation = true
+# Show a "press any button" title card before the grid appears.
+press_to_start = false
+# Seconds idle on the grid before channel banners start cycling; 0 disables.
+idle_attract_s = 0
+# Show contextual button hints (for keyboard, mouse and gamepad) along the bottom edge.
+button_hints = true
+
+# Outputs, aspect ratio, safe area and scaling.
+[display]
+# Aspect ratio of the safe area that the grid and channels are laid out in. One of: 16:9, 4:3,
+# native.
+aspect = "16:9"
+# Fraction of each edge reserved as overscan margin (0–0.2).
+safe_area_margin = 0.0
+# Scale used by outputs whose `scale` is 0.
+default_scale = 1.0
+# Variable refresh rate policy.
+vrr = "auto"
+# Per-output overrides keyed by connector name.
+
+[display.outputs]
+
+# Compositor rendering behaviour.
+[render]
+# Renderer implementation.
+backend = "auto"
+# Wait for vblank before presenting.
+vsync = true
+# Frame-rate cap for shell animations; 0 follows the refresh rate.
+max_fps = 0
+# Only repaint damaged regions.
+damage_tracking = true
+# Scan out full-screen channels directly when possible.
+direct_scanout = true
+
+# Debug visualisations.
+[render.debug]
+# Tint damaged regions.
+damage = false
+# Draw an FPS counter in the corner.
+fps_overlay = false
+# Tint regions reported as opaque.
+opaque_regions = false
+
+# Theme pack selection and live overrides.
+[theme]
+# Theme pack name (a directory under one of the theme search paths). Hot-swapped live.
+pack = "neon-default"
+# Light/dark preference.
+variant = "dark"
+# Darken tiles that are not hovered (0–1).
+dim_unfocused = 0.0
+# Palette token overrides applied on top of the pack (`accent`, `background`, `surface`, `text`,
+# …).
+
+[theme.overrides]
+
+# Channel frame borders.
+[theme.frame]
+# Channel frame artwork: `theme` (from the pack), `plain`, `glow`, `scanline` or `none`.
+style = "theme"
+# Border width in logical pixels.
+width = 2.0
+# Corner radius in logical pixels.
+radius = 14.0
+# Radius of the outer glow in logical pixels.
+glow_radius = 12.0
+# Strength of the outer glow (0–1).
+glow_intensity = 0.6
+# Draw a soft inner shadow over previews.
+inner_shadow = true
+
+# Grid background.
+[theme.background]
+# Background source.
+kind = "theme"
+# Colour used when `kind = "color"` (and behind transparent images).
+color = "#07060d"
+# Image path for `kind = "image"`.
+image = ""
+# Fragment shader path for `kind = "shader"`.
+shader = ""
+# How images are fitted to the output. One of: cover, contain, stretch, center, tile.
+fit = "cover"
+# Animate theme backgrounds and shaders.
+animate = true
+# Animation speed multiplier.
+speed = 1.0
+
+# Background blur behind overlays.
+[theme.blur]
+# Blur what is behind overlays.
+enabled = false
+# Blur radius in logical pixels.
+radius = 8
+# Number of blur passes.
+passes = 2
+
+# The channel grid: geometry, motion, previews and corner buttons.
+[grid]
+# Tiles per row.
+columns = 4
+# Rows per page.
+rows = 3
+# Tile aspect ratio as `W:H`.
+tile_aspect = "16:9"
+# Space between tiles in logical pixels.
+gap = 18.0
+# Paging past the last page wraps to the first.
+page_wrap = true
+# Show the left/right page arrows.
+page_arrows = true
+# Show page dots.
+page_indicator = true
+# Scale of a hovered tile.
+hover_scale = 1.06
+# Upward lift of a hovered tile in logical pixels.
+hover_lift = 4.0
+# Hovered tiles wobble gently (uses the `tile_hover` transition).
+wobble = true
+# Render live window thumbnails inside tiles.
+live_previews = true
+# Thumbnail refresh rate cap.
+thumbnail_fps = 15
+# Thumbnail resolution relative to the tile size (0.25–2).
+thumbnail_scale = 1.0
+# How unused slots look. One of: frame, dim, hidden.
+empty_slot = "frame"
+# When tile titles are shown. One of: hover, always, never.
+labels = "hover"
+# Where tile titles are drawn. One of: inside, below.
+label_position = "inside"
+
+# Margin between the safe area and the grid.
+[grid.margin]
+top = 48.0
+right = 64.0
+bottom = 150.0
+left = 64.0
+
+# The two corner buttons.
+[grid.corner_buttons]
+# Show the corner buttons.
+enabled = true
+# Diameter in logical pixels.
+size = 92.0
+
+# Bottom-left button (default: Options).
+[grid.corner_buttons.left]
+# Text shown under the button.
+label = "Options"
+# Icon name resolved through the icon pack.
+icon = "neontv-options"
+# IPC method invoked on press.
+call = "channel.open"
+# Parameters for `call`.
+
+[grid.corner_buttons.left.params]
+channel = "settings"
+
+# Bottom-right button (default: Storage).
+[grid.corner_buttons.right]
+# Text shown under the button.
+label = "Storage"
+# Icon name resolved through the icon pack.
+icon = "neontv-storage"
+# IPC method invoked on press.
+call = "channel.open"
+# Parameters for `call`.
+
+[grid.corner_buttons.right.params]
+channel = "files"
+
+# The grid clock.
+[grid.clock]
+# Show the clock between the corner buttons.
+enabled = true
+# Time format (strftime).
+format = "%H:%M"
+# Date format (strftime); empty hides the date.
+date_format = "%a %d/%m"
+# Blink the time separator every second.
+blink_separator = true
+
+# Placement of the clock.
+[grid.clock.placement]
+# Anchor point on the output.
+anchor = "bottom"
+# Horizontal offset from the anchor in logical pixels.
+offset_x = 0.0
+# Vertical offset from the anchor in logical pixels.
+offset_y = -28.0
+# Output to show on: `focused`, `primary`, `all` or a connector name such as `DP-1`.
+output = "focused"
+
+# Which channels exist and how windows are assigned to them.
+[channels]
+# Give windows that match no pinned channel a channel of their own.
+auto_assign_windows = true
+# Where auto-assigned channels go. One of: first_free, after_focused, last_page.
+new_window_slot = "first_free"
+# Put all windows with the same `app_id` in one channel.
+group_by_app = true
+# Remember the slot of auto-assigned apps across sessions.
+remember_slots = true
+# Maximum number of grid pages.
+max_pages = 8
+# Pinned channels.
+
+[[channels.pinned]]
+id = "store"
+kind = "store"
+title = "Homebrew Store"
+exec = ["neontv-store"]
+app_id = "org.neontv.Store"
+icon = "neontv-store"
+banner = ""
+preview = "banner"
+page = 0
+slot = 0
+# Pinned channels.
+
+[[channels.pinned]]
+id = "files"
+kind = "files"
+title = "Storage"
+exec = ["neontv-files"]
+app_id = "org.neontv.Files"
+icon = "neontv-files"
+banner = ""
+preview = "banner"
+page = 0
+slot = 1
+# Pinned channels.
+
+[[channels.pinned]]
+id = "settings"
+kind = "settings"
+title = "Options"
+exec = ["neontv-settings"]
+app_id = "org.neontv.Settings"
+icon = "neontv-settings"
+banner = ""
+preview = "banner"
+page = 0
+slot = 2
+# Pinned channels.
+
+[[channels.pinned]]
+id = "terminal"
+kind = "app"
+title = "Terminal"
+exec = ["foot"]
+app_id = "foot"
+icon = "neontv-terminal"
+banner = ""
+preview = "live"
+page = 0
+slot = 3
+# Pinned channels.
+
+[[channels.pinned]]
+id = "monitor"
+kind = "monitor"
+title = "System Monitor"
+exec = []
+app_id = ""
+icon = "neontv-monitor"
+banner = ""
+preview = "monitor"
+page = 0
+slot = 4
+# Pinned channels.
+
+[[channels.pinned]]
+id = "visualizer"
+kind = "visualizer"
+title = "Audio Visualizer"
+exec = []
+app_id = ""
+icon = "neontv-visualizer"
+banner = ""
+preview = "visualizer"
+page = 0
+slot = 5
+
+# Focus mode: a channel opened full screen.
+[focus]
+# Zoom the tile out to full screen when opening a channel.
+zoom_from_tile = true
+# Show a "back to grid" button in focus mode.
+back_button = true
+# Letterbox focused channels to `display.aspect`.
+letterbox = false
+# Return to the grid when the last window of a focused channel closes.
+return_to_grid_on_close = true
+
+# Placement of the back button.
+[focus.back_button_placement]
+# Anchor point on the output.
+anchor = "top_left"
+# Horizontal offset from the anchor in logical pixels.
+offset_x = 24.0
+# Vertical offset from the anchor in logical pixels.
+offset_y = 24.0
+# Output to show on: `focused`, `primary`, `all` or a connector name such as `DP-1`.
+output = "focused"
+
+# How application windows are presented.
+[windows]
+# Presentation for new top-level windows. One of: focus, overlay, grid.
+default_presentation = "focus"
+# Show dialogs and transient windows as overlays.
+dialogs_as_overlay = true
+# Who draws window decorations.
+decorations = "server"
+# Window rules, evaluated in order.
+rules = []
+
+# Overlay size and dimming.
+[windows.overlay]
+# Overlay width as a fraction of the safe area.
+width = 0.72
+# Overlay height as a fraction of the safe area.
+height = 0.72
+# Darkening applied behind overlays (0–1).
+dim = 0.45
+
+# Animation curves and per-transition timing.
+[animation]
+# Master switch for all animations.
+enabled = true
+# Global speed multiplier (2 = twice as fast).
+speed = 1.0
+
+[animation.curves.bounce]
+kind = "spring"
+stiffness = 380.0
+damping = 18.0
+mass = 1.0
+
+[animation.curves.linear]
+kind = "linear"
+
+[animation.curves.smooth]
+kind = "cubic_bezier"
+x1 = 0.25
+y1 = 0.1
+x2 = 0.25
+y2 = 1.0
+
+[animation.curves.snap]
+kind = "cubic_bezier"
+x1 = 0.2
+y1 = 0.0
+x2 = 0.0
+y2 = 1.0
+
+[animation.curves.wobble]
+kind = "spring"
+stiffness = 220.0
+damping = 9.0
+mass = 1.0
+
+# Tile under the pointer grows and wobbles.
+[animation.transitions.tile_hover]
+# Whether this transition animates at all.
+enabled = true
+# Name of a curve in `animation.curves`.
+curve = "wobble"
+# Duration in milliseconds (scaled by `animation.speed`).
+duration_ms = 260
+# Delay before starting, in milliseconds.
+delay_ms = 0
+
+# Tile pressed.
+[animation.transitions.tile_select]
+# Whether this transition animates at all.
+enabled = true
+# Name of a curve in `animation.curves`.
+curve = "snap"
+# Duration in milliseconds (scaled by `animation.speed`).
+duration_ms = 180
+# Delay before starting, in milliseconds.
+delay_ms = 0
+
+# Tile zooms into focus mode.
+[animation.transitions.channel_open]
+# Whether this transition animates at all.
+enabled = true
+# Name of a curve in `animation.curves`.
+curve = "snap"
+# Duration in milliseconds (scaled by `animation.speed`).
+duration_ms = 420
+# Delay before starting, in milliseconds.
+delay_ms = 0
+
+# Focus mode shrinks back into its tile.
+[animation.transitions.channel_close]
+# Whether this transition animates at all.
+enabled = true
+# Name of a curve in `animation.curves`.
+curve = "snap"
+# Duration in milliseconds (scaled by `animation.speed`).
+duration_ms = 360
+# Delay before starting, in milliseconds.
+delay_ms = 0
+
+# Grid page slides.
+[animation.transitions.page_flip]
+# Whether this transition animates at all.
+enabled = true
+# Name of a curve in `animation.curves`.
+curve = "smooth"
+# Duration in milliseconds (scaled by `animation.speed`).
+duration_ms = 380
+# Delay before starting, in milliseconds.
+delay_ms = 0
+
+# Cross-fade between modes.
+[animation.transitions.mode_switch]
+# Whether this transition animates at all.
+enabled = true
+# Name of a curve in `animation.curves`.
+curve = "smooth"
+# Duration in milliseconds (scaled by `animation.speed`).
+duration_ms = 500
+# Delay before starting, in milliseconds.
+delay_ms = 0
+
+# Overlay appears.
+[animation.transitions.overlay_open]
+# Whether this transition animates at all.
+enabled = true
+# Name of a curve in `animation.curves`.
+curve = "bounce"
+# Duration in milliseconds (scaled by `animation.speed`).
+duration_ms = 260
+# Delay before starting, in milliseconds.
+delay_ms = 0
+
+# Overlay disappears.
+[animation.transitions.overlay_close]
+# Whether this transition animates at all.
+enabled = true
+# Name of a curve in `animation.curves`.
+curve = "snap"
+# Duration in milliseconds (scaled by `animation.speed`).
+duration_ms = 180
+# Delay before starting, in milliseconds.
+delay_ms = 0
+
+# Options pages and menus slide.
+[animation.transitions.menu_slide]
+# Whether this transition animates at all.
+enabled = true
+# Name of a curve in `animation.curves`.
+curve = "smooth"
+# Duration in milliseconds (scaled by `animation.speed`).
+duration_ms = 280
+# Delay before starting, in milliseconds.
+delay_ms = 0
+
+# Store cards flip to show details.
+[animation.transitions.card_flip]
+# Whether this transition animates at all.
+enabled = true
+# Name of a curve in `animation.curves`.
+curve = "bounce"
+# Duration in milliseconds (scaled by `animation.speed`).
+duration_ms = 340
+# Delay before starting, in milliseconds.
+delay_ms = 0
+
+# Toasts slide in and out.
+[animation.transitions.toast]
+# Whether this transition animates at all.
+enabled = true
+# Name of a curve in `animation.curves`.
+curve = "smooth"
+# Duration in milliseconds (scaled by `animation.speed`).
+duration_ms = 240
+# Delay before starting, in milliseconds.
+delay_ms = 0
+
+# Cursor tilt easing.
+[animation.transitions.cursor_tilt]
+# Whether this transition animates at all.
+enabled = true
+# Name of a curve in `animation.curves`.
+curve = "smooth"
+# Duration in milliseconds (scaled by `animation.speed`).
+duration_ms = 90
+# Delay before starting, in milliseconds.
+delay_ms = 0
+
+# Pointer appearance and gamepad pointer control.
+[cursor]
+# Cursor theme name; `neon` is the built-in pointer.
+theme = "neon"
+# Cursor size in logical pixels.
+size = 32
+# Tilt the pointer in the direction of motion.
+tilt = true
+# Maximum tilt angle in degrees.
+tilt_max_deg = 18.0
+# Draw a fading trail.
+trail = false
+# Trail length in samples.
+trail_length = 6
+# Hide the pointer after this many idle milliseconds; 0 never hides.
+hide_after_ms = 0
+
+# Gamepad pointer control.
+[cursor.gamepad]
+# Let a gamepad drive the pointer.
+enabled = true
+# `auto` (first connected pad) or a device name substring.
+device = "auto"
+# Stick that moves the pointer. One of: left, right.
+stick = "left"
+# Pointer speed at full deflection, logical pixels per second.
+speed = 1400.0
+# Response curve exponent (1 = linear).
+acceleration = 2.0
+# Ignored stick deflection (0–0.9).
+deadzone = 0.15
+# Stick that scrolls. One of: left, right.
+scroll_stick = "right"
+# Button → action. Actions: `click`, `secondary_click`, `middle_click`, `back`, `home`,
+# `page_prev`, `page_next`, `mode_cycle`, or `call:<ipc.method>`.
+
+[cursor.gamepad.buttons]
+dpad_left = "page_prev"
+dpad_right = "page_next"
+east = "back"
+left_trigger = "page_prev"
+north = "home"
+right_trigger = "page_next"
+select = "mode_cycle"
+south = "click"
+start = "home"
+west = "secondary_click"
+
+# Keyboard settings.
+[input.keyboard]
+# XKB layout(s), comma separated.
+layout = "us"
+# XKB variant(s).
+variant = ""
+# XKB model.
+model = ""
+# XKB options, e.g. `caps:escape,grp:alt_shift_toggle`.
+options = ""
+# XKB rules file.
+rules = ""
+# Key repeats per second.
+repeat_rate = 25
+# Delay before repeat starts, in milliseconds.
+repeat_delay = 600
+# Enable Num Lock at start-up.
+numlock = true
+
+# Mouse settings.
+[input.pointer]
+# libinput acceleration profile. One of: flat, adaptive.
+accel_profile = "adaptive"
+# Pointer speed (-1 to 1).
+speed = 0.0
+# Reverse scroll direction.
+natural_scroll = false
+# Swap primary and secondary buttons.
+left_handed = false
+# Scroll distance multiplier.
+scroll_factor = 1.0
+
+# Touchpad settings.
+[input.touchpad]
+# Tap to click.
+tap_to_click = true
+# Reverse scroll direction.
+natural_scroll = true
+# Ignore the touchpad while typing.
+disable_while_typing = true
+# Scroll method. One of: two_finger, edge, none.
+scroll_method = "two_finger"
+# Pointer speed (-1 to 1).
+speed = 0.0
+
+# Touchscreen settings.
+[input.touch]
+# Accept touchscreen input.
+enabled = true
+# Output the touchscreen maps to; empty picks the built-in panel.
+output = ""
+
+# Key bindings. Every binding invokes an IPC method.
+[hotkeys]
+# Master switch for all bindings.
+enabled = true
+# Modifier substituted for `$leader` in binding keys.
+leader = "Super"
+# Time allowed between the steps of a chord (`"$leader+K $leader+M"`), in milliseconds.
+chord_timeout_ms = 800
+
+[hotkeys.bindings."$leader+E"]
+call = "channel.open"
+repeat = false
+on_release = false
+modes = []
+description = "Open Storage"
+
+[hotkeys.bindings."$leader+E".params]
+channel = "files"
+
+[hotkeys.bindings."$leader+Escape"]
+call = "grid.home"
+repeat = false
+on_release = false
+modes = []
+description = "Back to the channel grid"
+
+[hotkeys.bindings."$leader+F1"]
+call = "mode.set"
+repeat = false
+on_release = false
+modes = []
+description = "Switch to classic mode"
+
+[hotkeys.bindings."$leader+F1".params]
+mode = "classic"
+
+[hotkeys.bindings."$leader+F2"]
+call = "mode.set"
+repeat = false
+on_release = false
+modes = []
+description = "Switch to store mode"
+
+[hotkeys.bindings."$leader+F2".params]
+mode = "store"
+
+[hotkeys.bindings."$leader+F3"]
+call = "mode.set"
+repeat = false
+on_release = false
+modes = []
+description = "Switch to barebones mode"
+
+[hotkeys.bindings."$leader+F3".params]
+mode = "barebones"
+
+[hotkeys.bindings."$leader+F4"]
+call = "mode.set"
+repeat = false
+on_release = false
+modes = []
+description = "Switch to advanced mode"
+
+[hotkeys.bindings."$leader+F4".params]
+mode = "advanced"
+
+[hotkeys.bindings."$leader+F5"]
+call = "mode.set"
+repeat = false
+on_release = false
+modes = []
+description = "Switch to expert mode"
+
+[hotkeys.bindings."$leader+F5".params]
+mode = "expert"
+
+[hotkeys.bindings."$leader+F6"]
+call = "mode.set"
+repeat = false
+on_release = false
+modes = []
+description = "Switch to custom mode"
+
+[hotkeys.bindings."$leader+F6".params]
+mode = "custom"
+
+[hotkeys.bindings."$leader+Left"]
+call = "grid.page"
+repeat = false
+on_release = false
+modes = []
+description = "Previous grid page"
+
+[hotkeys.bindings."$leader+Left".params]
+delta = -1
+
+[hotkeys.bindings."$leader+O"]
+call = "channel.open"
+repeat = false
+on_release = false
+modes = []
+description = "Open Options"
+
+[hotkeys.bindings."$leader+O".params]
+channel = "settings"
+
+[hotkeys.bindings."$leader+Q"]
+call = "window.close"
+repeat = false
+on_release = false
+modes = []
+description = "Close the focused window"
+
+[hotkeys.bindings."$leader+Return"]
+call = "process.spawn"
+repeat = false
+on_release = false
+modes = []
+description = "Open a terminal"
+
+[hotkeys.bindings."$leader+Return".params]
+terminal = true
+
+[hotkeys.bindings."$leader+Right"]
+call = "grid.page"
+repeat = false
+on_release = false
+modes = []
+description = "Next grid page"
+
+[hotkeys.bindings."$leader+Right".params]
+delta = 1
+
+[hotkeys.bindings."$leader+S"]
+call = "channel.open"
+repeat = false
+on_release = false
+modes = []
+description = "Open the Homebrew Store"
+
+[hotkeys.bindings."$leader+S".params]
+channel = "store"
+
+[hotkeys.bindings."$leader+Shift+E"]
+call = "session.exit"
+repeat = false
+on_release = false
+modes = []
+description = "Leave the session"
+
+[hotkeys.bindings."$leader+Shift+R"]
+call = "config.reload"
+repeat = false
+on_release = false
+modes = []
+description = "Reload configuration files"
+
+[hotkeys.bindings."$leader+Shift+grave"]
+call = "mode.cycle"
+repeat = false
+on_release = false
+modes = []
+description = "Previous mode"
+
+[hotkeys.bindings."$leader+Shift+grave".params]
+delta = -1
+
+[hotkeys.bindings."$leader+grave"]
+call = "mode.cycle"
+repeat = false
+on_release = false
+modes = []
+description = "Next mode"
+
+[hotkeys.bindings."$leader+grave".params]
+delta = 1
+
+# Sound effects and background music.
+[audio]
+# Sink used for shell sounds: `default` or a PipeWire/PulseAudio sink name.
+output_device = "default"
+
+# Sound effects.
+[audio.sfx]
+# Play interface sound effects.
+enabled = true
+# Effects volume (0–1).
+volume = 0.7
+# Sound pack: `theme` uses the theme pack's sounds, or a pack name.
+pack = "theme"
+# Random pitch variation applied to repeated cues (0–0.5).
+pitch_variation = 0.04
+# Per-cue file overrides: cue name (`tile_hover`, `tile_select`, `back`, `page_flip`, `error`,
+# `startup`, `install_done`, …) → audio file.
+
+[audio.sfx.cues]
+
+# Background music.
+[audio.bgm]
+# Play background music on shell surfaces.
+enabled = true
+# Music volume (0–1).
+volume = 0.35
+# Cross-fade time between tracks in milliseconds.
+fade_ms = 800
+# Fade the music out while a channel is in focus mode.
+duck_in_channels = true
+# Per-scene track overrides: `grid`, `store`, `settings`, `files` → audio file. Unset scenes use
+# the theme's.
+
+[audio.bgm.tracks]
+
+# Body text in menus and the store.
+[fonts.ui]
+# Family name, or a comma-separated fallback list (`"Inter, Noto Sans"`). `theme` uses the theme
+# pack's font.
+family = "theme"
+# Size in points.
+size = 11.0
+# Weight from 1 to 1000 (400 regular, 700 bold).
+weight = 400
+# Slant. One of: normal, italic, oblique.
+style = "normal"
+# Extra letter spacing in ems.
+letter_spacing = 0.0
+# Line height as a multiple of the font size.
+line_height = 1.25
+# OpenType feature toggles such as `"tnum"` or `"-liga"`.
+features = []
+
+# Headings and channel titles in focus mode.
+[fonts.title]
+# Family name, or a comma-separated fallback list (`"Inter, Noto Sans"`). `theme` uses the theme
+# pack's font.
+family = "theme"
+# Size in points.
+size = 20.0
+# Weight from 1 to 1000 (400 regular, 700 bold).
+weight = 700
+# Slant. One of: normal, italic, oblique.
+style = "normal"
+# Extra letter spacing in ems.
+letter_spacing = 0.0
+# Line height as a multiple of the font size.
+line_height = 1.25
+# OpenType feature toggles such as `"tnum"` or `"-liga"`.
+features = []
+
+# Tile labels and corner-button captions.
+[fonts.label]
+# Family name, or a comma-separated fallback list (`"Inter, Noto Sans"`). `theme` uses the theme
+# pack's font.
+family = "theme"
+# Size in points.
+size = 13.0
+# Weight from 1 to 1000 (400 regular, 700 bold).
+weight = 600
+# Slant. One of: normal, italic, oblique.
+style = "normal"
+# Extra letter spacing in ems.
+letter_spacing = 0.0
+# Line height as a multiple of the font size.
+line_height = 1.25
+# OpenType feature toggles such as `"tnum"` or `"-liga"`.
+features = []
+
+# Monospace text (Bare Bones overlay, logs, telemetry).
+[fonts.mono]
+# Family name, or a comma-separated fallback list (`"Inter, Noto Sans"`). `theme` uses the theme
+# pack's font.
+family = "monospace"
+# Size in points.
+size = 10.5
+# Weight from 1 to 1000 (400 regular, 700 bold).
+weight = 400
+# Slant. One of: normal, italic, oblique.
+style = "normal"
+# Extra letter spacing in ems.
+letter_spacing = 0.0
+# Line height as a multiple of the font size.
+line_height = 1.25
+# OpenType feature toggles such as `"tnum"` or `"-liga"`.
+features = []
+
+# Rasterisation options.
+[fonts.rendering]
+# Anti-aliasing method. One of: none, grayscale, subpixel.
+antialias = "grayscale"
+# Hinting strength. One of: none, slight, medium, full.
+hinting = "slight"
+# Subpixel layout for subpixel anti-aliasing. One of: rgb, bgr, vrgb, vbgr.
+subpixel_order = "rgb"
+# Gamma applied to glyph coverage.
+gamma = 1.0
+
+# Icon pack selection and lookup.
+[icons]
+# Icon pack name. Hot-swapped live (`neontvctl icon-pack set <name>`).
+pack = "neon-default"
+# Packs searched when the active pack lacks an icon.
+fallback = ["hicolor"]
+# Directories searched for packs, in order. `~` and `$VARS` are expanded.
+search_paths = [
+    "$XDG_CONFIG_HOME/neontv/icons",
+    "$XDG_DATA_HOME/neontv/icons",
+    "/usr/local/share/neontv/icons",
+    "/usr/share/neontv/icons",
+    "$XDG_DATA_HOME/icons",
+    "/usr/share/icons",
+]
+# Size used when a caller does not ask for one.
+default_size = 48
+# Preferred format when a pack has both. One of: svg, png.
+prefer = "svg"
+# Tint `-symbolic` icons with the theme's text colour.
+recolor_symbolic = true
+# Rasterised icon cache budget in MiB.
+cache_budget_mb = 64
+# Icon name → replacement icon name or file path.
+
+[icons.overrides]
+
+# The Homebrew Store package engine.
+[store]
+# Package backends in priority order. Unavailable ones are skipped. Known: `pacman`, `aur`,
+# `flatpak`, `apt`.
+backends = [
+    "pacman",
+    "aur",
+    "flatpak",
+    "apt",
+]
+# Command prefix used to gain root for system package changes (`pkexec`, `sudo -n`, `doas -n`,
+# `run0`).
+elevate = ["pkexec"]
+# Maximum results per backend per search.
+search_limit = 60
+# Category for packages that match no rule.
+fallback_category = "Utilities"
+# Badge installed packages on store cards.
+show_installed = true
+# Ask for confirmation before removing.
+confirm_remove = true
+# Log lines kept per job for the details popup.
+log_lines = 2000
+# Category rules, first match wins.
+
+[[store.categories]]
+name = "Emulators"
+keywords = [
+    "emulator",
+    "emulators",
+    "emulation",
+    "emu",
+    "retroarch",
+    "libretro",
+    "mame",
+    "dosbox",
+    "snes",
+    "gameboy",
+    "game boy",
+    "playstation",
+    "nintendo",
+    "n64",
+    "dreamcast",
+    "sega",
+    "arcade emulator",
+]
+# Category rules, first match wins.
+
+[[store.categories]]
+name = "Games"
+keywords = [
+    "game",
+    "games",
+    "gaming",
+    "puzzle",
+    "arcade",
+    "rpg",
+    "shooter",
+    "platformer",
+    "roguelike",
+    "strategy",
+    "chess",
+    "steam",
+    "proton",
+    "lutris",
+]
+# Category rules, first match wins.
+
+[[store.categories]]
+name = "Audio"
+keywords = [
+    "audio",
+    "music",
+    "sound",
+    "synth",
+    "synthesizer",
+    "midi",
+    "pipewire",
+    "pulseaudio",
+    "alsa",
+    "jack",
+    "mp3",
+    "flac",
+    "daw",
+    "podcast",
+    "equalizer",
+]
+# Category rules, first match wins.
+
+[[store.categories]]
+name = "Video"
+keywords = [
+    "video",
+    "movie",
+    "mpv",
+    "vlc",
+    "ffmpeg",
+    "webcam",
+    "obs",
+    "screencast",
+    "media player",
+]
+# Category rules, first match wins.
+
+[[store.categories]]
+name = "Graphics"
+keywords = [
+    "image",
+    "images",
+    "graphics",
+    "photo",
+    "drawing",
+    "paint",
+    "svg",
+    "3d",
+    "blender",
+    "gimp",
+    "krita",
+    "pixel",
+]
+# Category rules, first match wins.
+
+[[store.categories]]
+name = "Internet"
+keywords = [
+    "browser",
+    "web",
+    "email",
+    "mail",
+    "chat",
+    "irc",
+    "matrix",
+    "torrent",
+    "messenger",
+    "rss",
+    "vpn",
+]
+# Category rules, first match wins.
+
+[[store.categories]]
+name = "Office"
+keywords = [
+    "office",
+    "document",
+    "spreadsheet",
+    "pdf",
+    "notes",
+    "calendar",
+    "ebook",
+    "latex",
+]
+# Category rules, first match wins.
+
+[[store.categories]]
+name = "Development"
+keywords = [
+    "development",
+    "compiler",
+    "editor",
+    "ide",
+    "debugger",
+    "git",
+    "sdk",
+    "programming",
+    "language server",
+    "toolchain",
+]
+# Category rules, first match wins.
+
+[[store.categories]]
+name = "System"
+keywords = [
+    "kernel",
+    "driver",
+    "drivers",
+    "firmware",
+    "bootloader",
+    "filesystem",
+    "disk",
+    "daemon",
+    "systemd",
+    "bios",
+]
+# Package name → category, overriding the rules.
+
+[store.category_overrides]
+
+# AUR settings.
+[store.aur]
+# Show AUR packages in the store.
+enabled = true
+# Helper used to build and install AUR packages.
+helper = "auto"
+# AUR RPC v5 endpoint.
+rpc_url = "https://aur.archlinux.org/rpc/v5"
+# cgit base used to fetch PKGBUILDs for review.
+cgit_url = "https://aur.archlinux.org/cgit/aur.git"
+# Refuse AUR installs unless the caller confirms it showed the PKGBUILD (`"reviewed": true`).
+require_review = true
+# HTTP timeout in milliseconds.
+timeout_ms = 15000
+# Extra arguments passed to the helper.
+extra_args = []
+
+# pacman settings.
+[store.pacman]
+# Install with `-Syu <pkg>` instead of `-S <pkg>` (full upgrade first, the Arch-recommended way).
+sysupgrade_on_install = false
+# Use `checkupdates` (pacman-contrib) to list updates without touching the system database.
+use_checkupdates = true
+# Extra arguments passed to pacman.
+extra_args = []
+
+# Flatpak settings.
+[store.flatpak]
+# Remote used for installs.
+remote = "flathub"
+# Installation scope. One of: user, system.
+scope = "user"
+# Extra arguments passed to flatpak.
+extra_args = []
+
+# apt settings.
+[store.apt]
+# Extra arguments passed to apt-get.
+extra_args = []
+
+# Live system telemetry (Advanced and Expert modes).
+[telemetry]
+# Collect and show telemetry.
+enabled = false
+# Sampling interval in milliseconds.
+sample_interval_ms = 1000
+# Samples kept per metric for graphs.
+history_len = 120
+# Metrics to collect: `cpu`, `gpu`, `memory`, `temperature`, `network`, `disk`, `frame_time`.
+metrics = [
+    "cpu",
+    "gpu",
+    "memory",
+    "temperature",
+    "network",
+    "disk",
+    "frame_time",
+]
+# Overlay per-channel load graphs on grid tiles.
+tile_overlay = true
+# Graph style. One of: line, bars, area.
+graph_style = "area"
+# Show the compositor frame-time graph.
+frame_graph = false
+# Show the live IPC monitor panel.
+ipc_monitor = false
+# Temperature unit. One of: celsius, fahrenheit.
+temperature_unit = "celsius"
+
+# Placement of the telemetry panel.
+[telemetry.placement]
+# Anchor point on the output.
+anchor = "top_right"
+# Horizontal offset from the anchor in logical pixels.
+offset_x = -24.0
+# Vertical offset from the anchor in logical pixels.
+offset_y = 24.0
+# Output to show on: `focused`, `primary`, `all` or a connector name such as `DP-1`.
+output = "focused"
+
+# The Bare Bones TTY overlay.
+[barebones]
+# Where the TTY overlay sits. One of: top, bottom, full.
+position = "bottom"
+# Visible lines (ignored when `position = "full"`).
+lines = 12
+# Overlay background opacity (0–1).
+opacity = 0.85
+# Echo IPC traffic into the overlay.
+show_ipc_traffic = true
+# Prompt for typed IPC commands.
+prompt = "neontv> "
+# Width of the window outlines drawn in this mode.
+outline_width = 1.0
+# Colour of window outlines.
+outline_color = "#39ff14"
+# Text colour.
+text_color = "#c8ffc8"
+# Background colour.
+background = "#000000"
+# Blink the text cursor.
+cursor_blink = true
+
+# Layout of the Options channel pages.
+[settings_menu]
+# Items on each Options page. Item ids: `display`, `audio`, `theme`, `icons`, `sounds`, `input`,
+# `gamepad`, `hotkeys`, `cursor`, `store`, `files`, `telemetry`, `modes`, `system`.
+pages = [
+    [
+    "display",
+    "audio",
+    "theme",
+    "icons",
+],
+    [
+    "input",
+    "gamepad",
+    "hotkeys",
+    "cursor",
+],
+    [
+    "store",
+    "files",
+    "telemetry",
+    "system",
+],
+]
+# Paging past the last page wraps around.
+wrap_pages = true
+# Show "page 1/3" style numbering.
+show_page_numbers = true
+
+# The Storage channel (file manager).
+[files]
+# Show dot-files.
+show_hidden = false
+# Sort key. One of: name, size, modified, type.
+sort_by = "name"
+# Reverse the sort order.
+sort_descending = false
+# List folders before files.
+directories_first = true
+# Layout of the file view. One of: grid, list.
+view = "grid"
+# Ask before deleting.
+confirm_delete = true
+# Move deleted files to the trash instead of unlinking.
+use_trash = true
+# Mount removable drives when they are plugged in.
+mount_removable = true
+# Folder opened first.
+start_dir = "~"
+# Sidebar bookmarks.
+bookmarks = [
+    "~",
+    "~/Downloads",
+    "~/Documents",
+    "~/Music",
+    "~/Pictures",
+    "~/Videos",
+]
+# Where archives are extracted. One of: beside, ask.
+extract_to = "beside"
+# MIME glob (`video/*`) → command line; `%f` is replaced by the file path. Unlisted types use
+# the desktop default.
+
+[files.open_with]
+
+# Session start-up, environment and idle behaviour.
+[session]
+# Terminal command used by `process.spawn {"terminal": true}`.
+terminal = ["foot"]
+# Programs started with the session.
+autostart = []
+# Environment variables exported to everything the session starts.
+
+[session.env]
+
+# Idle behaviour.
+[session.idle]
+# Dim outputs after this many idle seconds; 0 disables.
+dim_after_s = 0
+# Blank outputs after this many idle seconds; 0 disables.
+blank_after_s = 600
+# Suspend after this many idle seconds; 0 disables.
+suspend_after_s = 0
+
+[modes.advanced]
+description = "Advanced: the channel grid with live CPU, GPU, memory and temperature graphs on every tile."
+icon = "neontv-mode-advanced"
+inherits = ""
+
+[modes.advanced.compose]
+
+[modes.advanced.overrides.shell]
+home = "grid"
+
+[modes.advanced.overrides.telemetry]
+enabled = true
+tile_overlay = true
+metrics = [
+    "cpu",
+    "gpu",
+    "memory",
+    "temperature",
+]
+
+[modes.barebones]
+description = "Bare Bones: TTY overlay, window outlines and raw IPC output. No animation, sound or previews."
+icon = "neontv-mode-barebones"
+inherits = ""
+
+[modes.barebones.compose]
+
+[modes.barebones.overrides.shell]
+home = "tty"
+startup_animation = false
+button_hints = false
+
+[modes.barebones.overrides.animation]
+enabled = false
+
+[modes.barebones.overrides.audio.sfx]
+enabled = false
+
+[modes.barebones.overrides.audio.bgm]
+enabled = false
+
+[modes.barebones.overrides.grid]
+live_previews = false
+wobble = false
+
+[modes.barebones.overrides.theme.background]
+kind = "color"
+animate = false
+
+[modes.barebones.overrides.theme.frame]
+style = "plain"
+glow_intensity = 0.0
+
+[modes.barebones.overrides.cursor]
+tilt = false
+trail = false
+
+[modes.barebones.overrides.windows]
+decorations = "none"
+
+[modes.classic]
+description = "Channel grid: a 4x3 page of animated 16:9 channel tiles with live previews."
+icon = "neontv-mode-classic"
+inherits = ""
+
+[modes.classic.compose]
+
+[modes.classic.overrides.shell]
+home = "grid"
+
+[modes.custom]
+description = "Custom: your own mix. By default the classic grid with Advanced telemetry and Bare Bones silence."
+icon = "neontv-mode-custom"
+inherits = "classic"
+
+[modes.custom.compose]
+audio = "barebones"
+telemetry = "advanced"
+
+[modes.custom.overrides]
+
+[modes.expert]
+description = "Expert: Advanced plus frame-time graphs, the live IPC monitor and render debugging."
+icon = "neontv-mode-expert"
+inherits = "advanced"
+
+[modes.expert.compose]
+
+[modes.expert.overrides.telemetry]
+sample_interval_ms = 250
+metrics = [
+    "cpu",
+    "gpu",
+    "memory",
+    "temperature",
+    "network",
+    "disk",
+    "frame_time",
+]
+frame_graph = true
+ipc_monitor = true
+
+[modes.expert.overrides.ipc]
+log_traffic = true
+
+[modes.expert.overrides.render.debug]
+fps_overlay = true
+
+[modes.store]
+description = "Homebrew Store: browse, install and update packages from the repos, the AUR and Flatpak."
+icon = "neontv-mode-store"
+inherits = ""
+
+[modes.store.compose]
+
+[modes.store.overrides.shell]
+home = "store"
+
+[modes.store.overrides.grid]
+live_previews = false

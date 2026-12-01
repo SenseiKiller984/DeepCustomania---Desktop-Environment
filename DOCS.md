@@ -1,0 +1,1153 @@
+# NeonTV documentation
+
+NeonTV is a Linux desktop environment built around a **channel grid**: a 4×3 page of animated 16:9 tiles. Each tile is a channel: an application with a live window preview, a launcher, a system monitor, an audio visualiser, or one of the built-in channels (Homebrew Store, Options, Storage). Everything is configurable at runtime, and every change applies live with no restart and no re-login.
+
+> **Status.** Phase 1 is implemented: the core daemon (`neontvd`), the configuration engine, the IPC protocol, the package engine and `neontvctl`. Every configuration key below is already validated and editable live, but keys for components from later phases (compositor, shell, Store/Options/Storage channels) only take visible effect once those components exist. See [Roadmap](#11-roadmap).
+
+> **Names and assets.** NeonTV takes inspiration from console channel menus but uses no third-party trademarks, art, sounds or fonts. UI labels are generic (`Options`, `Storage`, `Homebrew Store`). Theme packs are a NeonTV format; users can install any pack they make or obtain.
+
+Contents:
+
+1. [Concepts](#1-concepts)
+2. [Architecture](#2-architecture)
+3. [Building and running](#3-building-and-running)
+4. [Configuration engine](#4-configuration-engine)
+5. [Configuration key reference](#5-configuration-key-reference)
+6. [IPC protocol](#6-ipc-protocol)
+7. [Package engine (Homebrew Store)](#7-package-engine-homebrew-store)
+8. [neontvctl](#8-neontvctl)
+9. [Theme pack format](#9-theme-pack-format)
+10. [Icon pack format](#10-icon-pack-format)
+11. [Roadmap](#11-roadmap)
+
+---
+
+## 1. Concepts
+
+| Term | Meaning |
+|---|---|
+| **Channel** | A tile on the grid. Kinds: `app`, `store`, `settings`, `files`, `monitor`, `visualizer` (`channels.pinned`). Windows are assigned to channels by `app_id`. |
+| **Grid page** | `grid.columns × grid.rows` slots (4×3 by default). Pages scroll left and right; they are NeonTV's workspaces. |
+| **Focus mode** | A channel opened full screen, zoomed out of its tile (`focus.*`). |
+| **Overlay** | A window floating above a channel or the grid: dialogs, transient windows, rules (`windows.*`). |
+| **Corner buttons** | Two round buttons at the bottom of the grid, Options (left) and Storage (right) by default. Each invokes any IPC method (`grid.corner_buttons.*`). |
+| **Mode** | A named configuration profile layered over your settings and switched live. |
+| **Provider** | A component (compositor, shell, …) that registers an IPC namespace; `neontvd` routes calls to it. |
+
+### Modes
+
+| Mode | What it changes |
+|---|---|
+| `classic` (default) | The channel grid with live previews. |
+| `store` | The Homebrew Store is the home surface; previews are paused to save power. |
+| `barebones` | TTY overlay, window outlines, raw IPC output; no animation, sound, previews or decorations. |
+| `advanced` | The grid with live CPU, GPU, memory and temperature graphs on every tile. |
+| `expert` | Inherits `advanced`, adds frame-time graphs, the IPC monitor, traffic logging and an FPS overlay. |
+| `custom` | Your own mix. By default: `classic` plus `advanced` telemetry and `barebones` audio. |
+
+Modes are plain data in `[modes.<name>]` (see [4.5](#45-mode-profiles)). Edit them, or add your own.
+
+## 2. Architecture
+
+```
+            ┌──────────────────────── neontvd (tokio, single hub task) ────────────────────────┐
+ files ───▶ │ inotify ─▶ ConfigEngine (layers, modes, validation, diff) ─▶ events             │
+            │ UNIX socket JSON-RPC 2.0 ─▶ dispatch ─▶ config / mode / events / provider / pkg  │
+            │ package job queue ─▶ pacman · paru/yay · apt-get · flatpak (one at a time)      │
+            └───────────────▲──────────────────▲──────────────────▲───────────────▲──────────┘
+                            │                  │                  │               │
+                 neontv-compositor     neontv-shell      Store / Options /    neontvctl
+                 (provider "grid",     (provider         Storage channels     scripts, hotkeys
+                  "window", …)          "channel", …)     (Slint apps)
+```
+
+Every component is a separate process that talks to the others only through `neontvd`. A crash in one component never takes down the configuration engine or the others, and any component can be restarted on its own.
+
+| Crate | Kind | Purpose |
+|---|---|---|
+| `neontv-proto` | lib | Wire types (JSON-RPC 2.0), error codes, method/topic names, glob matching. |
+| `neontv-ipc` | lib | Blocking client: calls, subscriptions, provider serving, raw lines. |
+| `neontv-config` | lib | Typed schema, layered loader, mode profiles, path edits, diffs, persistence, generated docs. |
+| `neontv-pkg` | lib | Package backends (pacman, AUR, apt, Flatpak), progress parsers, job runner. |
+| `neontv-daemon` | lib + `neontvd` | The hub: IPC server, live config, hot reload, package jobs, process spawning. |
+| `neontvctl` | bin | Command-line control. |
+
+**Zero-restart rule.** A configuration change becomes a list of leaf-level `config.changed` events. Every component applies changes from those events. `neontvd` applies its own settings live too: log level, socket path (it re-binds and existing connections survive), file watching, IPC limits, package backends.
+
+## 3. Building and running
+
+Requirements: Rust 1.88 or newer and a C compiler (used to build the TLS library). Phase 1 links no system libraries beyond libc.
+
+```bash
+cargo build --release          # or: make
+cargo test --workspace         # or: make test
+sudo make install PREFIX=/usr  # installs neontvd, neontvctl, the sample config and DOCS.md
+```
+
+Run the daemon (normally the session launcher does this):
+
+```bash
+neontvd                         # uses $XDG_CONFIG_HOME/neontv/neontv.toml
+neontvd --config ./my.toml --socket /tmp/ntv.sock --no-watch
+neontvd --print-socket
+```
+
+| Environment variable | Effect |
+|---|---|
+| `NEONTV_CONFIG` | User config file (default `$XDG_CONFIG_HOME/neontv/neontv.toml`). |
+| `NEONTV_SOCKET` | Socket path for clients and the daemon (overridden by `ipc.socket_path` in the daemon). |
+| `NEONTV_LOG` / `RUST_LOG` | Start-up log filter, beats `general.log_level`. |
+| `NEONTV_FAKE_STEP` | Seconds between steps of the test `fake` package backend. |
+
+Processes started through `process.spawn` get `NEONTV_SOCKET` pointing at the running daemon.
+
+## 4. Configuration engine
+
+### 4.1 Files and precedence
+
+Files are TOML. They are merged in this order, later files winning:
+
+1. Built-in defaults (the annotated copy is `data/neontv.toml`; also printed by `neontvctl config dump --format annotated`).
+2. System files `$XDG_CONFIG_DIRS/neontv/neontv.toml` (default `/etc/xdg/neontv/neontv.toml`).
+3. The user file `$XDG_CONFIG_HOME/neontv/neontv.toml` (or `$NEONTV_CONFIG`).
+4. Drop-ins `conf.d/*.toml` next to the user file, in lexical order (`engine.conf_d`).
+
+You only write the keys you want to change. Tables merge key by key. Arrays and scalars replace the value below them.
+
+### 4.2 Effective configuration
+
+```
+base      = defaults ⊕ system ⊕ user ⊕ conf.d
+effective = base ⊕ mode profile ⊕ runtime(mode scope) ⊕ runtime(global)
+```
+
+*Runtime overrides* come from IPC (`config.set`, `mode.set`, the Options channel, hotkeys). They beat the mode profile, so a live change always takes effect in every mode. Use `--mode-scope` (`"scope": "mode"`) to set a value only for the current mode.
+
+**The newest edit wins.** When a file changes on disk, any older runtime override of the keys that changed is dropped, so editing the file always takes effect. Overrides of keys the file did not change are kept. `config.save` writes runtime overrides into the user file and clears them. `config.reset` drops them.
+
+### 4.3 Hot reload and validation
+
+`neontvd` watches the config directories with inotify (`engine.watch`). It reloads `engine.debounce_ms` after the last write, and handles atomic-rename saves, newly created `conf.d` directories and config directories that do not exist yet.
+
+Every candidate configuration is fully validated before it takes effect: types, ranges, references between keys (modes, curves, channel slots, hotkey syntax) and the other mode profiles. If a reload is invalid, **the running configuration is kept** and a `config.error` event lists the problems. At start-up a broken file is skipped with an error diagnostic, so the session always starts. Unknown keys produce warnings, or errors when `engine.strict = true`. Read them with `neontvctl config diagnostics`.
+
+### 4.4 Paths
+
+Configuration paths are dotted: `grid.columns`, `channels.pinned[2].title`. Segments containing special characters are quoted: `hotkeys.bindings."$leader+Return".call`. On the command line, bare segments may contain `$` and `+`, so `hotkeys.bindings.$leader+Return.call` also works.
+
+New keys can be added under the open map sections: `modes`, `display.outputs`, `theme.overrides`, `animation.curves`, `cursor.gamepad.buttons`, `hotkeys.bindings`, `audio.sfx.cues`, `audio.bgm.tracks`, `icons.overrides`, `store.category_overrides`, `files.open_with`, `session.env`, and inside a mode's `overrides`/`compose` and a binding's `params`. Anywhere else, an unknown path is rejected with `UNKNOWN_PATH`.
+
+### 4.5 Mode profiles
+
+```toml
+[modes.presentation]
+description = "Big tiles, no sound"
+inherits = "classic"                   # apply classic's profile first
+compose = { telemetry = "advanced" }   # copy a whole subtree from another mode's result
+
+[modes.presentation.overrides.grid]    # the partial configuration itself
+columns = 3
+rows = 2
+
+[modes.presentation.overrides.audio.sfx]
+enabled = false
+```
+
+* `inherits` chains are resolved recursively; cycles are reported as errors.
+* `compose` maps a config path to a mode. That subtree is copied from `base ⊕ profile(mode)`. Deeper paths refine shallower ones.
+* `overrides` may not set `modes` or `general.mode`; those keys are ignored.
+* Switch with `neontvctl mode set presentation`, `mode.cycle` (order from `general.mode_cycle`), or a hotkey. A switch emits `mode.changed` plus `config.changed` for every leaf that changed.
+
+### 4.6 Hotkeys are IPC calls
+
+Every binding names an IPC method and its parameters, so anything callable over IPC can be bound to a key:
+
+```toml
+[hotkeys.bindings."$leader+T"]
+call = "process.spawn"
+params = { cmd = ["foot", "-e", "btop"] }
+
+[hotkeys.bindings."$leader+K $leader+M"]   # a chord
+call = "mode.set"
+params = { mode = "barebones" }
+modes = ["classic", "advanced"]            # only active in these modes
+```
+
+`$leader` expands to `hotkeys.leader`. Bindings are executed by the compositor (Phase 2); they are already validated and editable.
+
+## 5. Configuration key reference
+
+Generated from the schema. Regenerate with `NEONTV_BLESS=1 cargo test -p neontv-config`; a test fails if this section or `data/neontv.toml` is out of date. The same data is available at runtime via `neontvctl config keys [prefix]` and `config.keys`. The JSON Schema is available via `config.schema`.
+
+<!-- BEGIN CONFIG REFERENCE -->
+
+#### `[general]`
+
+Mode selection, logging and language.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `general.mode` | string | `"classic"` | Active mode profile (a key of `modes`). Switch live with `neontvctl mode set <name>`. |
+| `general.mode_cycle` | array of string | *(see `config get --layer defaults`)* | Order used by `mode.cycle` (and the default mode-cycle hotkey). |
+| `general.log_level` | string | `"info"` | Log filter for all NeonTV daemons, in `tracing` env-filter syntax (`info`, `neontvd=debug`). |
+| `general.language` | string | `"auto"` | UI language as a BCP 47 tag, or `auto` to follow `LANG`. |
+
+#### `[ipc]`
+
+UNIX socket IPC server limits and debugging.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `ipc.socket_path` | string | `""` | Socket path. Empty means `$NEONTV_SOCKET`, else `$XDG_RUNTIME_DIR/neontv/neontv.sock`. Changing it re-binds live. |
+| `ipc.max_clients` | integer | `128` | Maximum simultaneous client connections. |
+| `ipc.max_message_bytes` | integer | `4194304` | Largest accepted message (one line) in bytes. |
+| `ipc.event_queue_limit` | integer | `8192` | Per-client queue of undelivered events; when full, events are dropped and an `ipc.overflow` event is sent. |
+| `ipc.provider_timeout_ms` | integer | `5000` | How long a routed call waits for its provider before failing. |
+| `ipc.log_traffic` | boolean | `false` | Publish every request and response as an `ipc.traffic` event (used by the Bare Bones overlay and the Expert IPC monitor). |
+| `ipc.allowed_uids` | array of integer | `[]` | Extra user ids allowed to connect besides the daemon's own user. |
+
+#### `[engine]`
+
+Configuration engine behaviour (hot reload, strictness).
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `engine.watch` | boolean | `true` | Watch configuration files with inotify and apply edits immediately. |
+| `engine.debounce_ms` | integer | `120` | Quiet period after the last file event before reloading, in milliseconds. |
+| `engine.strict` | boolean | `false` | Reject configuration files that contain unknown keys instead of warning. |
+| `engine.conf_d` | boolean | `true` | Load `conf.d/*.toml` drop-ins after the main file, in lexical order. |
+
+#### `[shell]`
+
+Top-level shell behaviour: which surface is "home" and start-up flow.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `shell.home` | enum | `"grid"` | Surface shown when nothing is focused and when "home" is pressed. Values: `grid` (The 4×3 channel grid), `store` (The Homebrew Store), `tty` (The Bare Bones TTY overlay). |
+| `shell.startup_animation` | boolean | `true` | Play the start-up animation and sound when the session starts. |
+| `shell.press_to_start` | boolean | `false` | Show a "press any button" title card before the grid appears. |
+| `shell.idle_attract_s` | integer | `0` | Seconds idle on the grid before channel banners start cycling; 0 disables. |
+| `shell.button_hints` | boolean | `true` | Show contextual button hints (for keyboard, mouse and gamepad) along the bottom edge. |
+
+#### `[display]`
+
+Outputs, aspect ratio, safe area and scaling.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `display.aspect` | enum | `"16:9"` | Aspect ratio of the safe area that the grid and channels are laid out in. Values: `16:9` (16:9 safe area), `4:3` (4:3 safe area, pillar-boxed on wide outputs), `native` (Use the whole output). |
+| `display.safe_area_margin` | float | `0.0` | Fraction of each edge reserved as overscan margin (0–0.2). |
+| `display.default_scale` | float | `1.0` | Scale used by outputs whose `scale` is 0. |
+| `display.vrr` | enum | `"auto"` | Variable refresh rate policy. |
+| `display.outputs` | map of table | `{}` | Per-output overrides keyed by connector name. |
+| **`display.outputs.<name>`** | table | | Per-output settings, keyed by connector name (`DP-1`, `HDMI-A-1`, `eDP-1`). |
+| `display.outputs.<name>.enabled` | boolean | `true` | Whether the output is used. |
+| `display.outputs.<name>.mode` | string | `"preferred"` | `preferred`, or `WIDTHxHEIGHT@REFRESH` such as `2560x1440@144`. |
+| `display.outputs.<name>.scale` | float | `0.0` | Scale factor; 0 uses `display.default_scale`. |
+| `display.outputs.<name>.transform` | enum | `"normal"` | Rotation / flip. Values: `normal`, `90`, `180`, `270`, `flipped`, `flipped_90`, `flipped_180`, `flipped_270`. |
+| `display.outputs.<name>.auto_position` | boolean | `true` | Place outputs left-to-right automatically; when false `x`/`y` are used. |
+| `display.outputs.<name>.x` | integer | `0` | Layout x position in logical pixels. |
+| `display.outputs.<name>.y` | integer | `0` | Layout y position in logical pixels. |
+
+#### `[render]`
+
+Compositor rendering behaviour.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `render.backend` | enum | `"auto"` | Renderer implementation. |
+| `render.vsync` | boolean | `true` | Wait for vblank before presenting. |
+| `render.max_fps` | integer | `0` | Frame-rate cap for shell animations; 0 follows the refresh rate. |
+| `render.damage_tracking` | boolean | `true` | Only repaint damaged regions. |
+| `render.direct_scanout` | boolean | `true` | Scan out full-screen channels directly when possible. |
+| **`render.debug`** | table | | Debug visualisations. |
+| `render.debug.damage` | boolean | `false` | Tint damaged regions. |
+| `render.debug.fps_overlay` | boolean | `false` | Draw an FPS counter in the corner. |
+| `render.debug.opaque_regions` | boolean | `false` | Tint regions reported as opaque. |
+
+#### `[theme]`
+
+Theme pack selection and live overrides.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `theme.pack` | string | `"neon-default"` | Theme pack name (a directory under one of the theme search paths). Hot-swapped live. |
+| `theme.variant` | enum | `"dark"` | Light/dark preference. |
+| `theme.overrides` | map of color | `{}` | Palette token overrides applied on top of the pack (`accent`, `background`, `surface`, `text`, …). |
+| **`theme.frame`** | table | | Channel frame borders. |
+| `theme.frame.style` | string | `"theme"` | Channel frame artwork: `theme` (from the pack), `plain`, `glow`, `scanline` or `none`. |
+| `theme.frame.width` | float | `2.0` | Border width in logical pixels. |
+| `theme.frame.radius` | float | `14.0` | Corner radius in logical pixels. |
+| `theme.frame.glow_radius` | float | `12.0` | Radius of the outer glow in logical pixels. |
+| `theme.frame.glow_intensity` | float | `0.6` | Strength of the outer glow (0–1). |
+| `theme.frame.inner_shadow` | boolean | `true` | Draw a soft inner shadow over previews. |
+| **`theme.background`** | table | | Grid background. |
+| `theme.background.kind` | enum | `"theme"` | Background source. |
+| `theme.background.color` | color | `"#07060d"` | Colour used when `kind = "color"` (and behind transparent images). |
+| `theme.background.image` | string | `""` | Image path for `kind = "image"`. |
+| `theme.background.shader` | string | `""` | Fragment shader path for `kind = "shader"`. |
+| `theme.background.fit` | enum | `"cover"` | How images are fitted to the output. Values: `cover`, `contain`, `stretch`, `center`, `tile`. |
+| `theme.background.animate` | boolean | `true` | Animate theme backgrounds and shaders. |
+| `theme.background.speed` | float | `1.0` | Animation speed multiplier. |
+| `theme.dim_unfocused` | float | `0.0` | Darken tiles that are not hovered (0–1). |
+| **`theme.blur`** | table | | Background blur behind overlays. |
+| `theme.blur.enabled` | boolean | `false` | Blur what is behind overlays. |
+| `theme.blur.radius` | integer | `8` | Blur radius in logical pixels. |
+| `theme.blur.passes` | integer | `2` | Number of blur passes. |
+
+#### `[grid]`
+
+The channel grid: geometry, motion, previews and corner buttons.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `grid.columns` | integer | `4` | Tiles per row. |
+| `grid.rows` | integer | `3` | Rows per page. |
+| `grid.tile_aspect` | string | `"16:9"` | Tile aspect ratio as `W:H`. |
+| `grid.gap` | float | `18.0` | Space between tiles in logical pixels. |
+| **`grid.margin`** | table | | Margin between the safe area and the grid. |
+| `grid.margin.top` | float | `48.0` |  |
+| `grid.margin.right` | float | `64.0` |  |
+| `grid.margin.bottom` | float | `150.0` |  |
+| `grid.margin.left` | float | `64.0` |  |
+| `grid.page_wrap` | boolean | `true` | Paging past the last page wraps to the first. |
+| `grid.page_arrows` | boolean | `true` | Show the left/right page arrows. |
+| `grid.page_indicator` | boolean | `true` | Show page dots. |
+| `grid.hover_scale` | float | `1.06` | Scale of a hovered tile. |
+| `grid.hover_lift` | float | `4.0` | Upward lift of a hovered tile in logical pixels. |
+| `grid.wobble` | boolean | `true` | Hovered tiles wobble gently (uses the `tile_hover` transition). |
+| `grid.live_previews` | boolean | `true` | Render live window thumbnails inside tiles. |
+| `grid.thumbnail_fps` | integer | `15` | Thumbnail refresh rate cap. |
+| `grid.thumbnail_scale` | float | `1.0` | Thumbnail resolution relative to the tile size (0.25–2). |
+| `grid.empty_slot` | enum | `"frame"` | How unused slots look. Values: `frame` (Draw an empty frame), `dim` (Draw a faint placeholder), `hidden` (Draw nothing). |
+| `grid.labels` | enum | `"hover"` | When tile titles are shown. Values: `hover`, `always`, `never`. |
+| `grid.label_position` | enum | `"inside"` | Where tile titles are drawn. Values: `inside`, `below`. |
+| **`grid.corner_buttons`** | table | | The two corner buttons. |
+| `grid.corner_buttons.enabled` | boolean | `true` | Show the corner buttons. |
+| `grid.corner_buttons.size` | float | `92.0` | Diameter in logical pixels. |
+| **`grid.corner_buttons.left`** | table | | Bottom-left button (default: Options). |
+| `grid.corner_buttons.left.label` | string | `"Options"` | Text shown under the button. |
+| `grid.corner_buttons.left.icon` | string | `"neontv-options"` | Icon name resolved through the icon pack. |
+| `grid.corner_buttons.left.call` | string | `"channel.open"` | IPC method invoked on press. |
+| `grid.corner_buttons.left.params` | any | `{"channel":"settings"}` | Parameters for `call`. |
+| **`grid.corner_buttons.right`** | table | | Bottom-right button (default: Storage). |
+| `grid.corner_buttons.right.label` | string | `"Storage"` | Text shown under the button. |
+| `grid.corner_buttons.right.icon` | string | `"neontv-storage"` | Icon name resolved through the icon pack. |
+| `grid.corner_buttons.right.call` | string | `"channel.open"` | IPC method invoked on press. |
+| `grid.corner_buttons.right.params` | any | `{"channel":"files"}` | Parameters for `call`. |
+| **`grid.clock`** | table | | The grid clock. |
+| `grid.clock.enabled` | boolean | `true` | Show the clock between the corner buttons. |
+| `grid.clock.format` | string | `"%H:%M"` | Time format (strftime). |
+| `grid.clock.date_format` | string | `"%a %d/%m"` | Date format (strftime); empty hides the date. |
+| `grid.clock.blink_separator` | boolean | `true` | Blink the time separator every second. |
+| **`grid.clock.placement`** | table | | Placement of the clock. |
+| `grid.clock.placement.anchor` | enum | `"bottom"` | Anchor point on the output. |
+| `grid.clock.placement.offset_x` | float | `0.0` | Horizontal offset from the anchor in logical pixels. |
+| `grid.clock.placement.offset_y` | float | `-28.0` | Vertical offset from the anchor in logical pixels. |
+| `grid.clock.placement.output` | string | `"focused"` | Output to show on: `focused`, `primary`, `all` or a connector name such as `DP-1`. |
+
+#### `[channels]`
+
+Which channels exist and how windows are assigned to them.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `channels.pinned` | array of table | *(see `config get --layer defaults`)* | Pinned channels. |
+| **`channels.pinned[]`** | table | | A channel pinned to the grid. |
+| `channels.pinned[].id` | string | `""` | Unique id, used by `channel.open`. |
+| `channels.pinned[].kind` | enum | `"app"` | What the channel is. Values: `app` (Launches `exec` and shows its windows), `store` (The Homebrew Store), `settings` (The Options channel), `files` (The Storage channel), `monitor` (A system-monitor tile), `visualizer` (An audio visualiser tile). |
+| `channels.pinned[].title` | string | `""` | Title shown on the tile. |
+| `channels.pinned[].exec` | array of string | `[]` | Command line for `kind = "app"`. |
+| `channels.pinned[].app_id` | string | `""` | Wayland `app_id` (or X11 class) whose windows belong to this channel. |
+| `channels.pinned[].icon` | string | `""` | Icon name. |
+| `channels.pinned[].banner` | string | `""` | Banner image or animated banner (relative to the theme or absolute). |
+| `channels.pinned[].preview` | enum | `"live"` | What the tile shows. |
+| `channels.pinned[].page` | integer | `0` | Page index (0-based). |
+| `channels.pinned[].slot` | integer (optional) |  | Slot on the page (0-based, row-major). Omit to take the first free slot. |
+| `channels.auto_assign_windows` | boolean | `true` | Give windows that match no pinned channel a channel of their own. |
+| `channels.new_window_slot` | enum | `"first_free"` | Where auto-assigned channels go. Values: `first_free` (First free slot, scanning pages in order), `after_focused` (Next free slot after the focused channel), `last_page` (First free slot on the last page). |
+| `channels.group_by_app` | boolean | `true` | Put all windows with the same `app_id` in one channel. |
+| `channels.remember_slots` | boolean | `true` | Remember the slot of auto-assigned apps across sessions. |
+| `channels.max_pages` | integer | `8` | Maximum number of grid pages. |
+
+#### `[focus]`
+
+Focus mode: a channel opened full screen.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `focus.zoom_from_tile` | boolean | `true` | Zoom the tile out to full screen when opening a channel. |
+| `focus.back_button` | boolean | `true` | Show a "back to grid" button in focus mode. |
+| **`focus.back_button_placement`** | table | | Placement of the back button. |
+| `focus.back_button_placement.anchor` | enum | `"top_left"` | Anchor point on the output. |
+| `focus.back_button_placement.offset_x` | float | `24.0` | Horizontal offset from the anchor in logical pixels. |
+| `focus.back_button_placement.offset_y` | float | `24.0` | Vertical offset from the anchor in logical pixels. |
+| `focus.back_button_placement.output` | string | `"focused"` | Output to show on: `focused`, `primary`, `all` or a connector name such as `DP-1`. |
+| `focus.letterbox` | boolean | `false` | Letterbox focused channels to `display.aspect`. |
+| `focus.return_to_grid_on_close` | boolean | `true` | Return to the grid when the last window of a focused channel closes. |
+
+#### `[windows]`
+
+How application windows are presented.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `windows.default_presentation` | enum | `"focus"` | Presentation for new top-level windows. Values: `focus` (Full screen inside its channel), `overlay` (Floating over the focused channel or grid), `grid` (Kept as a tile only; never auto-focused). |
+| `windows.dialogs_as_overlay` | boolean | `true` | Show dialogs and transient windows as overlays. |
+| **`windows.overlay`** | table | | Overlay size and dimming. |
+| `windows.overlay.width` | float | `0.72` | Overlay width as a fraction of the safe area. |
+| `windows.overlay.height` | float | `0.72` | Overlay height as a fraction of the safe area. |
+| `windows.overlay.dim` | float | `0.45` | Darkening applied behind overlays (0–1). |
+| `windows.decorations` | enum | `"server"` | Who draws window decorations. |
+| `windows.rules` | array of table | `[]` | Window rules, evaluated in order. |
+| **`windows.rules[]`** | table | | Per-window rule; the first matching rule wins. |
+| `windows.rules[].app_id` | string | `""` | Glob on the Wayland `app_id` / X11 class; empty matches any. |
+| `windows.rules[].title` | string | `""` | Glob on the window title; empty matches any. |
+| `windows.rules[].presentation` | any |  | Presentation to use. |
+| `windows.rules[].channel` | string (optional) |  | Put the window in this channel id. |
+| `windows.rules[].opacity` | float (optional) |  | Window opacity (0–1). |
+
+#### `[animation]`
+
+Animation curves and per-transition timing.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `animation.enabled` | boolean | `true` | Master switch for all animations. |
+| `animation.speed` | float | `1.0` | Global speed multiplier (2 = twice as fast). |
+| `animation.curves` | map of table (by `kind`) | *(see `config get --layer defaults`)* | Named easing curves referenced by transitions. |
+| **`animation.transitions`** | table | | Per-transition timing. |
+| **`animation.transitions.tile_hover`** | table | | Tile under the pointer grows and wobbles. |
+| `animation.transitions.tile_hover.enabled` | boolean | `true` | Whether this transition animates at all. |
+| `animation.transitions.tile_hover.curve` | string | `"wobble"` | Name of a curve in `animation.curves`. |
+| `animation.transitions.tile_hover.duration_ms` | integer | `260` | Duration in milliseconds (scaled by `animation.speed`). |
+| `animation.transitions.tile_hover.delay_ms` | integer | `0` | Delay before starting, in milliseconds. |
+| **`animation.transitions.tile_select`** | table | | Tile pressed. |
+| `animation.transitions.tile_select.enabled` | boolean | `true` | Whether this transition animates at all. |
+| `animation.transitions.tile_select.curve` | string | `"snap"` | Name of a curve in `animation.curves`. |
+| `animation.transitions.tile_select.duration_ms` | integer | `180` | Duration in milliseconds (scaled by `animation.speed`). |
+| `animation.transitions.tile_select.delay_ms` | integer | `0` | Delay before starting, in milliseconds. |
+| **`animation.transitions.channel_open`** | table | | Tile zooms into focus mode. |
+| `animation.transitions.channel_open.enabled` | boolean | `true` | Whether this transition animates at all. |
+| `animation.transitions.channel_open.curve` | string | `"snap"` | Name of a curve in `animation.curves`. |
+| `animation.transitions.channel_open.duration_ms` | integer | `420` | Duration in milliseconds (scaled by `animation.speed`). |
+| `animation.transitions.channel_open.delay_ms` | integer | `0` | Delay before starting, in milliseconds. |
+| **`animation.transitions.channel_close`** | table | | Focus mode shrinks back into its tile. |
+| `animation.transitions.channel_close.enabled` | boolean | `true` | Whether this transition animates at all. |
+| `animation.transitions.channel_close.curve` | string | `"snap"` | Name of a curve in `animation.curves`. |
+| `animation.transitions.channel_close.duration_ms` | integer | `360` | Duration in milliseconds (scaled by `animation.speed`). |
+| `animation.transitions.channel_close.delay_ms` | integer | `0` | Delay before starting, in milliseconds. |
+| **`animation.transitions.page_flip`** | table | | Grid page slides. |
+| `animation.transitions.page_flip.enabled` | boolean | `true` | Whether this transition animates at all. |
+| `animation.transitions.page_flip.curve` | string | `"smooth"` | Name of a curve in `animation.curves`. |
+| `animation.transitions.page_flip.duration_ms` | integer | `380` | Duration in milliseconds (scaled by `animation.speed`). |
+| `animation.transitions.page_flip.delay_ms` | integer | `0` | Delay before starting, in milliseconds. |
+| **`animation.transitions.mode_switch`** | table | | Cross-fade between modes. |
+| `animation.transitions.mode_switch.enabled` | boolean | `true` | Whether this transition animates at all. |
+| `animation.transitions.mode_switch.curve` | string | `"smooth"` | Name of a curve in `animation.curves`. |
+| `animation.transitions.mode_switch.duration_ms` | integer | `500` | Duration in milliseconds (scaled by `animation.speed`). |
+| `animation.transitions.mode_switch.delay_ms` | integer | `0` | Delay before starting, in milliseconds. |
+| **`animation.transitions.overlay_open`** | table | | Overlay appears. |
+| `animation.transitions.overlay_open.enabled` | boolean | `true` | Whether this transition animates at all. |
+| `animation.transitions.overlay_open.curve` | string | `"bounce"` | Name of a curve in `animation.curves`. |
+| `animation.transitions.overlay_open.duration_ms` | integer | `260` | Duration in milliseconds (scaled by `animation.speed`). |
+| `animation.transitions.overlay_open.delay_ms` | integer | `0` | Delay before starting, in milliseconds. |
+| **`animation.transitions.overlay_close`** | table | | Overlay disappears. |
+| `animation.transitions.overlay_close.enabled` | boolean | `true` | Whether this transition animates at all. |
+| `animation.transitions.overlay_close.curve` | string | `"snap"` | Name of a curve in `animation.curves`. |
+| `animation.transitions.overlay_close.duration_ms` | integer | `180` | Duration in milliseconds (scaled by `animation.speed`). |
+| `animation.transitions.overlay_close.delay_ms` | integer | `0` | Delay before starting, in milliseconds. |
+| **`animation.transitions.menu_slide`** | table | | Options pages and menus slide. |
+| `animation.transitions.menu_slide.enabled` | boolean | `true` | Whether this transition animates at all. |
+| `animation.transitions.menu_slide.curve` | string | `"smooth"` | Name of a curve in `animation.curves`. |
+| `animation.transitions.menu_slide.duration_ms` | integer | `280` | Duration in milliseconds (scaled by `animation.speed`). |
+| `animation.transitions.menu_slide.delay_ms` | integer | `0` | Delay before starting, in milliseconds. |
+| **`animation.transitions.card_flip`** | table | | Store cards flip to show details. |
+| `animation.transitions.card_flip.enabled` | boolean | `true` | Whether this transition animates at all. |
+| `animation.transitions.card_flip.curve` | string | `"bounce"` | Name of a curve in `animation.curves`. |
+| `animation.transitions.card_flip.duration_ms` | integer | `340` | Duration in milliseconds (scaled by `animation.speed`). |
+| `animation.transitions.card_flip.delay_ms` | integer | `0` | Delay before starting, in milliseconds. |
+| **`animation.transitions.toast`** | table | | Toasts slide in and out. |
+| `animation.transitions.toast.enabled` | boolean | `true` | Whether this transition animates at all. |
+| `animation.transitions.toast.curve` | string | `"smooth"` | Name of a curve in `animation.curves`. |
+| `animation.transitions.toast.duration_ms` | integer | `240` | Duration in milliseconds (scaled by `animation.speed`). |
+| `animation.transitions.toast.delay_ms` | integer | `0` | Delay before starting, in milliseconds. |
+| **`animation.transitions.cursor_tilt`** | table | | Cursor tilt easing. |
+| `animation.transitions.cursor_tilt.enabled` | boolean | `true` | Whether this transition animates at all. |
+| `animation.transitions.cursor_tilt.curve` | string | `"smooth"` | Name of a curve in `animation.curves`. |
+| `animation.transitions.cursor_tilt.duration_ms` | integer | `90` | Duration in milliseconds (scaled by `animation.speed`). |
+| `animation.transitions.cursor_tilt.delay_ms` | integer | `0` | Delay before starting, in milliseconds. |
+
+#### `[cursor]`
+
+Pointer appearance and gamepad pointer control.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `cursor.theme` | string | `"neon"` | Cursor theme name; `neon` is the built-in pointer. |
+| `cursor.size` | integer | `32` | Cursor size in logical pixels. |
+| `cursor.tilt` | boolean | `true` | Tilt the pointer in the direction of motion. |
+| `cursor.tilt_max_deg` | float | `18.0` | Maximum tilt angle in degrees. |
+| `cursor.trail` | boolean | `false` | Draw a fading trail. |
+| `cursor.trail_length` | integer | `6` | Trail length in samples. |
+| `cursor.hide_after_ms` | integer | `0` | Hide the pointer after this many idle milliseconds; 0 never hides. |
+| **`cursor.gamepad`** | table | | Gamepad pointer control. |
+| `cursor.gamepad.enabled` | boolean | `true` | Let a gamepad drive the pointer. |
+| `cursor.gamepad.device` | string | `"auto"` | `auto` (first connected pad) or a device name substring. |
+| `cursor.gamepad.stick` | enum | `"left"` | Stick that moves the pointer. Values: `left`, `right`. |
+| `cursor.gamepad.speed` | float | `1400.0` | Pointer speed at full deflection, logical pixels per second. |
+| `cursor.gamepad.acceleration` | float | `2.0` | Response curve exponent (1 = linear). |
+| `cursor.gamepad.deadzone` | float | `0.15` | Ignored stick deflection (0–0.9). |
+| `cursor.gamepad.scroll_stick` | enum | `"right"` | Stick that scrolls. Values: `left`, `right`. |
+| `cursor.gamepad.buttons` | map of string | *(see `config get --layer defaults`)* | Button → action. Actions: `click`, `secondary_click`, `middle_click`, `back`, `home`, `page_prev`, `page_next`, `mode_cycle`, or `call:<ipc.method>`. |
+
+#### `[input]`
+
+Keyboard, mouse, touchpad and touch devices.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| **`input.keyboard`** | table | | Keyboard settings. |
+| `input.keyboard.layout` | string | `"us"` | XKB layout(s), comma separated. |
+| `input.keyboard.variant` | string | `""` | XKB variant(s). |
+| `input.keyboard.model` | string | `""` | XKB model. |
+| `input.keyboard.options` | string | `""` | XKB options, e.g. `caps:escape,grp:alt_shift_toggle`. |
+| `input.keyboard.rules` | string | `""` | XKB rules file. |
+| `input.keyboard.repeat_rate` | integer | `25` | Key repeats per second. |
+| `input.keyboard.repeat_delay` | integer | `600` | Delay before repeat starts, in milliseconds. |
+| `input.keyboard.numlock` | boolean | `true` | Enable Num Lock at start-up. |
+| **`input.pointer`** | table | | Mouse settings. |
+| `input.pointer.accel_profile` | enum | `"adaptive"` | libinput acceleration profile. Values: `flat`, `adaptive`. |
+| `input.pointer.speed` | float | `0.0` | Pointer speed (-1 to 1). |
+| `input.pointer.natural_scroll` | boolean | `false` | Reverse scroll direction. |
+| `input.pointer.left_handed` | boolean | `false` | Swap primary and secondary buttons. |
+| `input.pointer.scroll_factor` | float | `1.0` | Scroll distance multiplier. |
+| **`input.touchpad`** | table | | Touchpad settings. |
+| `input.touchpad.tap_to_click` | boolean | `true` | Tap to click. |
+| `input.touchpad.natural_scroll` | boolean | `true` | Reverse scroll direction. |
+| `input.touchpad.disable_while_typing` | boolean | `true` | Ignore the touchpad while typing. |
+| `input.touchpad.scroll_method` | enum | `"two_finger"` | Scroll method. Values: `two_finger`, `edge`, `none`. |
+| `input.touchpad.speed` | float | `0.0` | Pointer speed (-1 to 1). |
+| **`input.touch`** | table | | Touchscreen settings. |
+| `input.touch.enabled` | boolean | `true` | Accept touchscreen input. |
+| `input.touch.output` | string | `""` | Output the touchscreen maps to; empty picks the built-in panel. |
+
+#### `[hotkeys]`
+
+Key bindings. Every binding invokes an IPC method.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `hotkeys.enabled` | boolean | `true` | Master switch for all bindings. |
+| `hotkeys.leader` | string | `"Super"` | Modifier substituted for `$leader` in binding keys. |
+| `hotkeys.chord_timeout_ms` | integer | `800` | Time allowed between the steps of a chord (`"$leader+K $leader+M"`), in milliseconds. |
+| `hotkeys.bindings` | map of table | *(see `config get --layer defaults`)* | Key combination → binding. Keys look like `Ctrl+Alt+T`; separate chord steps with a space. |
+| **`hotkeys.bindings.<name>`** | table | | A key binding: the IPC method to invoke and its parameters. |
+| `hotkeys.bindings.<name>.call` | string | `""` | IPC method, e.g. `mode.set` or `process.spawn`. |
+| `hotkeys.bindings.<name>.params` | any |  | Parameters passed to the method. |
+| `hotkeys.bindings.<name>.repeat` | boolean | `false` | Repeat while held. |
+| `hotkeys.bindings.<name>.on_release` | boolean | `false` | Fire on key release instead of press. |
+| `hotkeys.bindings.<name>.modes` | array of string | `[]` | Only active in these modes; empty means every mode. |
+| `hotkeys.bindings.<name>.description` | string | `""` | Shown in hint overlays and the Options channel. |
+
+#### `[audio]`
+
+Sound effects and background music.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `audio.output_device` | string | `"default"` | Sink used for shell sounds: `default` or a PipeWire/PulseAudio sink name. |
+| **`audio.sfx`** | table | | Sound effects. |
+| `audio.sfx.enabled` | boolean | `true` | Play interface sound effects. |
+| `audio.sfx.volume` | float | `0.7` | Effects volume (0–1). |
+| `audio.sfx.pack` | string | `"theme"` | Sound pack: `theme` uses the theme pack's sounds, or a pack name. |
+| `audio.sfx.cues` | map of string | `{}` | Per-cue file overrides: cue name (`tile_hover`, `tile_select`, `back`, `page_flip`, `error`, `startup`, `install_done`, …) → audio file. |
+| `audio.sfx.pitch_variation` | float | `0.04` | Random pitch variation applied to repeated cues (0–0.5). |
+| **`audio.bgm`** | table | | Background music. |
+| `audio.bgm.enabled` | boolean | `true` | Play background music on shell surfaces. |
+| `audio.bgm.volume` | float | `0.35` | Music volume (0–1). |
+| `audio.bgm.tracks` | map of string | `{}` | Per-scene track overrides: `grid`, `store`, `settings`, `files` → audio file. Unset scenes use the theme's. |
+| `audio.bgm.fade_ms` | integer | `800` | Cross-fade time between tracks in milliseconds. |
+| `audio.bgm.duck_in_channels` | boolean | `true` | Fade the music out while a channel is in focus mode. |
+
+#### `[fonts]`
+
+Typography.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| **`fonts.ui`** | table | | Body text in menus and the store. |
+| `fonts.ui.family` | string | `"theme"` | Family name, or a comma-separated fallback list (`"Inter, Noto Sans"`). `theme` uses the theme pack's font. |
+| `fonts.ui.size` | float | `11.0` | Size in points. |
+| `fonts.ui.weight` | integer | `400` | Weight from 1 to 1000 (400 regular, 700 bold). |
+| `fonts.ui.style` | enum | `"normal"` | Slant. Values: `normal`, `italic`, `oblique`. |
+| `fonts.ui.letter_spacing` | float | `0.0` | Extra letter spacing in ems. |
+| `fonts.ui.line_height` | float | `1.25` | Line height as a multiple of the font size. |
+| `fonts.ui.features` | array of string | `[]` | OpenType feature toggles such as `"tnum"` or `"-liga"`. |
+| **`fonts.title`** | table | | Headings and channel titles in focus mode. |
+| `fonts.title.family` | string | `"theme"` | Family name, or a comma-separated fallback list (`"Inter, Noto Sans"`). `theme` uses the theme pack's font. |
+| `fonts.title.size` | float | `20.0` | Size in points. |
+| `fonts.title.weight` | integer | `700` | Weight from 1 to 1000 (400 regular, 700 bold). |
+| `fonts.title.style` | enum | `"normal"` | Slant. Values: `normal`, `italic`, `oblique`. |
+| `fonts.title.letter_spacing` | float | `0.0` | Extra letter spacing in ems. |
+| `fonts.title.line_height` | float | `1.25` | Line height as a multiple of the font size. |
+| `fonts.title.features` | array of string | `[]` | OpenType feature toggles such as `"tnum"` or `"-liga"`. |
+| **`fonts.label`** | table | | Tile labels and corner-button captions. |
+| `fonts.label.family` | string | `"theme"` | Family name, or a comma-separated fallback list (`"Inter, Noto Sans"`). `theme` uses the theme pack's font. |
+| `fonts.label.size` | float | `13.0` | Size in points. |
+| `fonts.label.weight` | integer | `600` | Weight from 1 to 1000 (400 regular, 700 bold). |
+| `fonts.label.style` | enum | `"normal"` | Slant. Values: `normal`, `italic`, `oblique`. |
+| `fonts.label.letter_spacing` | float | `0.0` | Extra letter spacing in ems. |
+| `fonts.label.line_height` | float | `1.25` | Line height as a multiple of the font size. |
+| `fonts.label.features` | array of string | `[]` | OpenType feature toggles such as `"tnum"` or `"-liga"`. |
+| **`fonts.mono`** | table | | Monospace text (Bare Bones overlay, logs, telemetry). |
+| `fonts.mono.family` | string | `"monospace"` | Family name, or a comma-separated fallback list (`"Inter, Noto Sans"`). `theme` uses the theme pack's font. |
+| `fonts.mono.size` | float | `10.5` | Size in points. |
+| `fonts.mono.weight` | integer | `400` | Weight from 1 to 1000 (400 regular, 700 bold). |
+| `fonts.mono.style` | enum | `"normal"` | Slant. Values: `normal`, `italic`, `oblique`. |
+| `fonts.mono.letter_spacing` | float | `0.0` | Extra letter spacing in ems. |
+| `fonts.mono.line_height` | float | `1.25` | Line height as a multiple of the font size. |
+| `fonts.mono.features` | array of string | `[]` | OpenType feature toggles such as `"tnum"` or `"-liga"`. |
+| **`fonts.rendering`** | table | | Rasterisation options. |
+| `fonts.rendering.antialias` | enum | `"grayscale"` | Anti-aliasing method. Values: `none`, `grayscale`, `subpixel`. |
+| `fonts.rendering.hinting` | enum | `"slight"` | Hinting strength. Values: `none`, `slight`, `medium`, `full`. |
+| `fonts.rendering.subpixel_order` | enum | `"rgb"` | Subpixel layout for subpixel anti-aliasing. Values: `rgb`, `bgr`, `vrgb`, `vbgr`. |
+| `fonts.rendering.gamma` | float | `1.0` | Gamma applied to glyph coverage. |
+
+#### `[icons]`
+
+Icon pack selection and lookup.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `icons.pack` | string | `"neon-default"` | Icon pack name. Hot-swapped live (`neontvctl icon-pack set <name>`). |
+| `icons.fallback` | array of string | `["hicolor"]` | Packs searched when the active pack lacks an icon. |
+| `icons.search_paths` | array of string | *(see `config get --layer defaults`)* | Directories searched for packs, in order. `~` and `$VARS` are expanded. |
+| `icons.default_size` | integer | `48` | Size used when a caller does not ask for one. |
+| `icons.prefer` | enum | `"svg"` | Preferred format when a pack has both. Values: `svg`, `png`. |
+| `icons.recolor_symbolic` | boolean | `true` | Tint `-symbolic` icons with the theme's text colour. |
+| `icons.cache_budget_mb` | integer | `64` | Rasterised icon cache budget in MiB. |
+| `icons.overrides` | map of string | `{}` | Icon name → replacement icon name or file path. |
+
+#### `[store]`
+
+The Homebrew Store package engine.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `store.backends` | array of string | `["pacman","aur","flatpak","apt"]` | Package backends in priority order. Unavailable ones are skipped. Known: `pacman`, `aur`, `flatpak`, `apt`. |
+| `store.elevate` | array of string | `["pkexec"]` | Command prefix used to gain root for system package changes (`pkexec`, `sudo -n`, `doas -n`, `run0`). |
+| `store.search_limit` | integer | `60` | Maximum results per backend per search. |
+| `store.categories` | array of table | *(see `config get --layer defaults`)* | Category rules, first match wins. |
+| **`store.categories[]`** | table | | A store category and the keywords that put a package in it. |
+| `store.categories[].name` | string | `""` | Category name shown in the store. |
+| `store.categories[].keywords` | array of string | `[]` | Lower-case words or phrases matched against package names, descriptions and keywords. |
+| `store.fallback_category` | string | `"Utilities"` | Category for packages that match no rule. |
+| `store.category_overrides` | map of string | `{}` | Package name → category, overriding the rules. |
+| `store.show_installed` | boolean | `true` | Badge installed packages on store cards. |
+| `store.confirm_remove` | boolean | `true` | Ask for confirmation before removing. |
+| `store.log_lines` | integer | `2000` | Log lines kept per job for the details popup. |
+| **`store.aur`** | table | | AUR settings. |
+| `store.aur.enabled` | boolean | `true` | Show AUR packages in the store. |
+| `store.aur.helper` | enum | `"auto"` | Helper used to build and install AUR packages. |
+| `store.aur.rpc_url` | string | `"https://aur.archlinux.org/rpc/v5"` | AUR RPC v5 endpoint. |
+| `store.aur.cgit_url` | string | `"https://aur.archlinux.org/cgit/aur.git"` | cgit base used to fetch PKGBUILDs for review. |
+| `store.aur.require_review` | boolean | `true` | Refuse AUR installs unless the caller confirms it showed the PKGBUILD (`"reviewed": true`). |
+| `store.aur.timeout_ms` | integer | `15000` | HTTP timeout in milliseconds. |
+| `store.aur.extra_args` | array of string | `[]` | Extra arguments passed to the helper. |
+| **`store.pacman`** | table | | pacman settings. |
+| `store.pacman.sysupgrade_on_install` | boolean | `false` | Install with `-Syu <pkg>` instead of `-S <pkg>` (full upgrade first, the Arch-recommended way). |
+| `store.pacman.use_checkupdates` | boolean | `true` | Use `checkupdates` (pacman-contrib) to list updates without touching the system database. |
+| `store.pacman.extra_args` | array of string | `[]` | Extra arguments passed to pacman. |
+| **`store.flatpak`** | table | | Flatpak settings. |
+| `store.flatpak.remote` | string | `"flathub"` | Remote used for installs. |
+| `store.flatpak.scope` | enum | `"user"` | Installation scope. Values: `user`, `system`. |
+| `store.flatpak.extra_args` | array of string | `[]` | Extra arguments passed to flatpak. |
+| **`store.apt`** | table | | apt settings. |
+| `store.apt.extra_args` | array of string | `[]` | Extra arguments passed to apt-get. |
+
+#### `[telemetry]`
+
+Live system telemetry (Advanced and Expert modes).
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `telemetry.enabled` | boolean | `false` | Collect and show telemetry. |
+| `telemetry.sample_interval_ms` | integer | `1000` | Sampling interval in milliseconds. |
+| `telemetry.history_len` | integer | `120` | Samples kept per metric for graphs. |
+| `telemetry.metrics` | array of string | *(see `config get --layer defaults`)* | Metrics to collect: `cpu`, `gpu`, `memory`, `temperature`, `network`, `disk`, `frame_time`. |
+| `telemetry.tile_overlay` | boolean | `true` | Overlay per-channel load graphs on grid tiles. |
+| `telemetry.graph_style` | enum | `"area"` | Graph style. Values: `line`, `bars`, `area`. |
+| `telemetry.frame_graph` | boolean | `false` | Show the compositor frame-time graph. |
+| `telemetry.ipc_monitor` | boolean | `false` | Show the live IPC monitor panel. |
+| `telemetry.temperature_unit` | enum | `"celsius"` | Temperature unit. Values: `celsius`, `fahrenheit`. |
+| **`telemetry.placement`** | table | | Placement of the telemetry panel. |
+| `telemetry.placement.anchor` | enum | `"top_right"` | Anchor point on the output. |
+| `telemetry.placement.offset_x` | float | `-24.0` | Horizontal offset from the anchor in logical pixels. |
+| `telemetry.placement.offset_y` | float | `24.0` | Vertical offset from the anchor in logical pixels. |
+| `telemetry.placement.output` | string | `"focused"` | Output to show on: `focused`, `primary`, `all` or a connector name such as `DP-1`. |
+
+#### `[barebones]`
+
+The Bare Bones TTY overlay.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `barebones.position` | enum | `"bottom"` | Where the TTY overlay sits. Values: `top`, `bottom`, `full`. |
+| `barebones.lines` | integer | `12` | Visible lines (ignored when `position = "full"`). |
+| `barebones.opacity` | float | `0.85` | Overlay background opacity (0–1). |
+| `barebones.show_ipc_traffic` | boolean | `true` | Echo IPC traffic into the overlay. |
+| `barebones.prompt` | string | `"neontv> "` | Prompt for typed IPC commands. |
+| `barebones.outline_width` | float | `1.0` | Width of the window outlines drawn in this mode. |
+| `barebones.outline_color` | color | `"#39ff14"` | Colour of window outlines. |
+| `barebones.text_color` | color | `"#c8ffc8"` | Text colour. |
+| `barebones.background` | color | `"#000000"` | Background colour. |
+| `barebones.cursor_blink` | boolean | `true` | Blink the text cursor. |
+
+#### `[settings_menu]`
+
+Layout of the Options channel pages.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `settings_menu.pages` | array of array of string | *(see `config get --layer defaults`)* | Items on each Options page. Item ids: `display`, `audio`, `theme`, `icons`, `sounds`, `input`, `gamepad`, `hotkeys`, `cursor`, `store`, `files`, `telemetry`, `modes`, `system`. |
+| `settings_menu.wrap_pages` | boolean | `true` | Paging past the last page wraps around. |
+| `settings_menu.show_page_numbers` | boolean | `true` | Show "page 1/3" style numbering. |
+
+#### `[files]`
+
+The Storage channel (file manager).
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `files.show_hidden` | boolean | `false` | Show dot-files. |
+| `files.sort_by` | enum | `"name"` | Sort key. Values: `name`, `size`, `modified`, `type`. |
+| `files.sort_descending` | boolean | `false` | Reverse the sort order. |
+| `files.directories_first` | boolean | `true` | List folders before files. |
+| `files.view` | enum | `"grid"` | Layout of the file view. Values: `grid`, `list`. |
+| `files.confirm_delete` | boolean | `true` | Ask before deleting. |
+| `files.use_trash` | boolean | `true` | Move deleted files to the trash instead of unlinking. |
+| `files.mount_removable` | boolean | `true` | Mount removable drives when they are plugged in. |
+| `files.start_dir` | string | `"~"` | Folder opened first. |
+| `files.bookmarks` | array of string | *(see `config get --layer defaults`)* | Sidebar bookmarks. |
+| `files.open_with` | map of array of string | `{}` | MIME glob (`video/*`) → command line; `%f` is replaced by the file path. Unlisted types use the desktop default. |
+| `files.extract_to` | enum | `"beside"` | Where archives are extracted. Values: `beside` (Into a folder next to the archive), `ask` (Ask every time). |
+
+#### `[session]`
+
+Session start-up, environment and idle behaviour.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `session.terminal` | array of string | `["foot"]` | Terminal command used by `process.spawn {"terminal": true}`. |
+| `session.autostart` | array of table | `[]` | Programs started with the session. |
+| **`session.autostart[]`** | table | | A program started with the session. |
+| `session.autostart[].name` | string | `""` | Display name. |
+| `session.autostart[].cmd` | array of string | `[]` | Command line. |
+| `session.autostart[].delay_ms` | integer | `0` | Delay after session start in milliseconds. |
+| `session.autostart[].restart` | enum | `"never"` | Restart policy. Values: `never`, `on_failure`, `always`. |
+| `session.env` | map of string | `{}` | Environment variables exported to everything the session starts. |
+| **`session.idle`** | table | | Idle behaviour. |
+| `session.idle.dim_after_s` | integer | `0` | Dim outputs after this many idle seconds; 0 disables. |
+| `session.idle.blank_after_s` | integer | `600` | Blank outputs after this many idle seconds; 0 disables. |
+| `session.idle.suspend_after_s` | integer | `0` | Suspend after this many idle seconds; 0 disables. |
+| `modes` | map of table | *(see `config get --layer defaults`)* | Mode profiles, keyed by name. Each profile is a partial configuration applied while the mode is active. |
+
+#### `[modes.<name>]`
+
+A mode profile.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| **`modes.<name>`** | table | | A mode profile. |
+| `modes.<name>.description` | string | `""` | One-line summary shown by mode switchers. |
+| `modes.<name>.icon` | string | `""` | Icon name for mode switchers. |
+| `modes.<name>.inherits` | string | `""` | Mode whose profile is applied first; empty for none. |
+| `modes.<name>.compose` | map of string | `{}` | Config subtree → mode: copy that subtree from another mode's result (later, deeper paths win). |
+| `modes.<name>.overrides` | table (free-form) | `{}` | Partial configuration applied while this mode is active. May not contain `modes` or `general.mode`. |
+<!-- END CONFIG REFERENCE -->
+
+## 6. IPC protocol
+
+### 6.1 Transport
+
+* **Socket:** `ipc.socket_path` if set, else `$NEONTV_SOCKET`, else `$XDG_RUNTIME_DIR/neontv/neontv.sock`, else `/tmp/neontv-$UID/neontv.sock`. The directory is created `0700` and the socket is `0600`. A stale socket file is replaced; a live one makes the second daemon refuse to start.
+* **Access control:** peer credentials (`SO_PEERCRED`) are checked on connect. Only the daemon's own uid and `ipc.allowed_uids` are accepted.
+* **Framing:** UTF-8 JSON, **one message per line** (`\n`-terminated). Lines longer than `ipc.max_message_bytes` close the connection with a `LIMIT_EXCEEDED` error. This framing makes `socat - UNIX-CONNECT:$sock` and `neontvctl raw` usable for debugging.
+* **Messages:** [JSON-RPC 2.0](https://www.jsonrpc.org/specification). Requests carry an `id`; notifications do not. Batches (a JSON array on one line) are supported. Synchronous results are returned as one array; results of deferred methods (`pkg.search`, `pkg.info`, `pkg.review`, `pkg.installed`, `pkg.updates`, routed calls) arrive as separate responses.
+
+```text
+→ {"jsonrpc":"2.0","id":1,"method":"config.set","params":{"path":"grid.columns","value":5}}
+← {"jsonrpc":"2.0","id":1,"result":{"generation":2,"mode":"classic","changes":[{"path":"grid.columns","old":4,"new":5}],"warnings":[]}}
+```
+
+### 6.2 Errors
+
+| Code | Name | Meaning |
+|---|---|---|
+| -32700 | `PARSE_ERROR` | The line is not valid JSON. |
+| -32600 | `INVALID_REQUEST` | Not a JSON-RPC 2.0 message. |
+| -32601 | `METHOD_NOT_FOUND` | Unknown method in a daemon namespace. |
+| -32602 | `INVALID_PARAMS` | Bad or missing parameters, or a malformed path. |
+| -32603 | `INTERNAL_ERROR` | Bug in neontvd. |
+| -32000 | `CONFIG_INVALID` | The change would make the configuration invalid; `data.diagnostics` lists why. Nothing was applied. |
+| -32001 | `UNKNOWN_PATH` | The config path does not exist. |
+| -32002 | `UNKNOWN_MODE` | No such mode profile. |
+| -32003 | `PROVIDER_UNAVAILABLE` | No component provides that namespace, or it disconnected mid-call. |
+| -32004 | `PROVIDER_TIMEOUT` | The provider did not answer within `ipc.provider_timeout_ms`. |
+| -32005 | `FORBIDDEN` | Reserved namespace or topic, namespace owned by another client, or uid not allowed. |
+| -32006 | `IO_ERROR` | Filesystem or process error. |
+| -32007 | `LIMIT_EXCEEDED` | `ipc.max_clients` or `ipc.max_message_bytes` exceeded. |
+| -32008 | `NOT_FOUND` | Unknown job or subscription. |
+| -32010 | `PKG_ERROR` | A package tool failed. |
+| -32011 | `PKG_BACKEND_UNAVAILABLE` | Backend disabled, or its tools are missing. |
+| -32012 | `PKG_REVIEW_REQUIRED` | AUR install without `"reviewed": true` (see [7.3](#73-aur-review-policy)). `data` names the packages. |
+
+### 6.3 Events
+
+Subscribe with `events.subscribe {"topics": [glob...], "paths": [glob...]}`. Events arrive as notifications:
+
+```json
+{"jsonrpc":"2.0","method":"event","params":{"sub":1,"seq":42,"topic":"mode.changed","time_ms":1764624000000,"data":{"from":"classic","to":"expert","description":"…","icon":"…"}}}
+```
+
+* Topic globs are dot-separated: `*` matches within a segment and `**` across segments. A pattern also matches every descendant, so `pkg` receives `pkg.job.progress`.
+* `paths` filters `config.changed` events to changes under those config paths. Changes are trimmed per subscriber, and an event left with nothing in it is not sent.
+* `seq` increases monotonically across the daemon.
+* Each client has a queue of `ipc.event_queue_limit` undelivered events. Past that, events are dropped. When delivery resumes, the client first gets an `ipc.overflow` event (`sub` 0, `data.dropped`).
+
+| Topic | Data |
+|---|---|
+| `config.changed` | `source` (`ipc`, `file`, `mode`, `reset`, `save`), `generation`, `changes: [{path, old, new}]` |
+| `config.reloaded` | `generation`, `changes` (count), `diagnostics` |
+| `config.error` | `source`, `message`, `diagnostics` (the previous configuration stays active) |
+| `mode.changed` | `from`, `to`, `description`, `icon` |
+| `theme.changed` | `pack`, `variant`, `overrides` (any `theme.*` change) |
+| `icons.changed` | `pack`, `fallback` (any `icons.*` change) |
+| `client.connected` / `client.disconnected` | `client`, `uid`, `pid` / `name` |
+| `provider.registered` / `provider.unregistered` | `namespace`, `client` |
+| `ipc.traffic` | Every request (`dir: "in"`, `method`, `id`, truncated `params`) and response (`dir: "out"`, `ok`, `error`) while `ipc.log_traffic` is on |
+| `ipc.overflow` | `dropped` |
+| `process.exited` | `pid`, `code` |
+| `pkg.job.queued` | `job`, `plan` |
+| `pkg.job.started` | `job`, `pid`, `argv` |
+| `pkg.job.progress` | `job`, `stage`, `percent`, `package`, `current`, `total`, `message` |
+| `pkg.job.log` | `job`, `stream` (`stdout`/`stderr`), `line` |
+| `pkg.job.finished` | `job`, `outcome: {success, exit_code, cancelled, error}` |
+
+Clients can publish their own topics with `events.emit` (for example `compositor.frame`). Topics in the daemon's namespaces are reserved.
+
+### 6.4 Providers
+
+A component claims a namespace with `provider.register {"namespace": "grid"}`. Calls to `grid.*` from any client are then forwarded to it. The daemon rewrites the id to `"r<n>"`, waits up to `ipc.provider_timeout_ms` for the provider's response, and relays it to the caller with the original id. Notifications are forwarded without waiting. When the provider disconnects, the namespace is released and pending calls fail with `PROVIDER_UNAVAILABLE`.
+
+Reserved namespaces: `neontv`, `config`, `mode`, `events`, `provider`, `pkg`, `process`, `theme`, `icons`, `client`, `ipc`.
+
+Namespaces planned for later phases: `grid` (`grid.home`, `grid.page`), `channel` (`channel.open`), `window` (`window.close`) and `session` (`session.exit`). They are already used by the default hotkeys and corner buttons.
+
+### 6.5 Method reference
+
+Parameters are named (a JSON object). Unless noted, results are returned immediately.
+
+**Daemon**
+
+| Method | Params | Result |
+|---|---|---|
+| `neontv.hello` | `client` (name shown in stats/traffic), `protocol` | server, version, protocol, client_id, pid, socket, mode, generation |
+| `neontv.ping` | – | `"pong"` |
+| `neontv.version` | – | `version`, `protocol` |
+| `neontv.methods` | – | `daemon` (method names), `providers` (namespaces) |
+| `neontv.stats` | – | uptime, counters, job summary, connected clients |
+| `neontv.shutdown` | – | `true`, then the daemon exits |
+
+**Configuration**
+
+| Method | Params | Result |
+|---|---|---|
+| `config.get` | `path` (empty: whole tree), `layer`: `effective`\|`defaults`\|`files`\|`mode`\|`runtime` | the value; `UNKNOWN_PATH` if absent in that layer |
+| `config.set` | `path`, `value`, `scope`: `global`\|`mode`, `persist`: bool | `generation`, `mode`, `changes`, `warnings`, `persisted` (file, if persisted) |
+| `config.apply` | `ops: [{"op":"set","path","value","scope"?} \| {"op":"reset","path"?,"scope"?}]` | same as `config.set`; all-or-nothing |
+| `config.reset` | `path`? (all if absent), `scope`? (both if absent) | same as `config.set` |
+| `config.reload` | – | same as `config.set`, or `CONFIG_INVALID` (previous config kept) |
+| `config.save` | `paths`? (all runtime overrides if absent) | `file`, `written` (paths) |
+| `config.dump` | `layer`, `format`: `json`\|`toml`\|`annotated` | the tree, or a TOML string |
+| `config.schema` | – | JSON Schema (draft 2020-12) |
+| `config.keys` | `prefix` | `[{path, type, section, default, description, values}]` |
+| `config.files` | – | `sources`, `loaded`, `watching` |
+| `config.diagnostics` | – | `[{severity, source, path, message}]` |
+
+**Modes, theme and icons**
+
+| Method | Params | Result |
+|---|---|---|
+| `mode.get` | – | `mode`, `description`, `icon`, `cycle`, `available` |
+| `mode.list` | – | `[{name, description, icon, inherits, active}]` |
+| `mode.set` | `mode` | like `config.set` |
+| `mode.cycle` | `delta` (default 1; -1 = previous) | like `config.set` |
+| `theme.get` / `icons.get` | – | `pack` (+ `variant` / `fallback`) |
+| `theme.set` / `icons.set` | `pack`, `persist` | like `config.set`; emits `theme.changed` / `icons.changed` |
+
+**Events, providers and processes**
+
+| Method | Params | Result |
+|---|---|---|
+| `events.subscribe` | `topics` (default `["**"]`), `paths` | `subscription` id |
+| `events.unsubscribe` | `subscription` | `true` |
+| `events.emit` | `topic` (non-reserved), `data` | `seq` |
+| `events.topics` | – | topics the daemon emits |
+| `provider.register` | `namespace` | `namespace` |
+| `provider.unregister` | `namespace` | `true` |
+| `provider.list` | – | `{namespace: client_id}` |
+| `process.spawn` | `cmd: [..]`, `terminal`: bool (prefix `session.terminal`), `env`, `cwd` | `pid`, `argv`; later `process.exited` |
+
+**Packages** (see [section 7](#7-package-engine-homebrew-store))
+
+| Method | Params | Result |
+|---|---|---|
+| `pkg.backends` | – | `[{id, name, available, can_modify, tool, detail}]` |
+| `pkg.categories` | – | category names in display order |
+| `pkg.search` *(deferred)* | `query`, `backends`? / `backend`?, `limit`? | `results: [Package]`, `errors: {backend: message}` |
+| `pkg.info` *(deferred)* | `id` | `Package` plus `depends`, `optional_depends`, `make_depends`, `licenses`, sizes, `fields` |
+| `pkg.review` *(deferred)* | `id` (AUR) | `package`, `base`, `url`, `pkgbuild` |
+| `pkg.installed` *(deferred)* | `backend`? | `results`, `errors` |
+| `pkg.updates` *(deferred)* | `backend`? | `results: [{id, name, from, to}]`, `errors` |
+| `pkg.install` | `packages: ["<backend>:<name>"]`, `reviewed`, `dry_run` | `jobs: [{job, backend, operation, argv}]` or `plans` |
+| `pkg.remove` | `packages`, `dry_run` | as above |
+| `pkg.upgrade` | `packages`? or `backend`? (everything if neither), `dry_run` | as above |
+| `pkg.jobs` | `job`? | job list, or one job with its `log` |
+| `pkg.cancel` | `job` | `state`: `cancelled` (was queued) or `cancelling` (was running) |
+
+A `Package` is `{id, backend, name, version, description, repo, installed, installed_version, category, url, votes, popularity, maintainer, out_of_date, keywords}`.
+
+## 7. Package engine (Homebrew Store)
+
+### 7.1 Backends
+
+`store.backends` lists backends in priority order. Backends whose tools are missing are skipped automatically, so the same configuration works on Arch, Debian/Ubuntu, Fedora with Flatpak, and so on.
+
+| Backend | Queries | Changes | Root |
+|---|---|---|---|
+| `pacman` | `pacman -Ss`, `-Si`, `-Qn`; updates via `checkupdates` (pacman-contrib) or `pacman -Qu` | `pacman -S --needed`, `-Rns`, `-Syu` (`--noconfirm`) | via `store.elevate` |
+| `aur` | AUR RPC v5 over HTTPS (`store.aur.rpc_url`), `pacman -Qm`; updates via `paru/yay -Qua` | `paru` or `yay` (`store.aur.helper`) with `--sudo <elevate>`; removal via pacman | helper calls the elevate command |
+| `apt` | `apt-cache search/show`, `dpkg-query`, `apt list --upgradable` | `apt-get` with `APT::Status-Fd` progress | via `store.elevate` |
+| `flatpak` | `flatpak search/list/remote-ls/info` | `flatpak install/uninstall/update --noninteractive` (`store.flatpak.scope`) | Flatpak's own polkit |
+
+All tools run with `LC_ALL=C` so their output can be parsed reliably. Package ids are `<backend>:<name>`, for example `aur:paru-bin`, `pacman:firefox` or `flatpak:org.libretro.RetroArch`. Package names starting with `-` are refused.
+
+Upgrading a subset of pacman packages is done as `-Syu --needed <pkgs>`, because Arch does not support partial upgrades. `store.pacman.sysupgrade_on_install` applies the same rule to installs.
+
+### 7.2 Categories
+
+The AUR and pacman have no categories. NeonTV assigns one of `Emulators`, `Games`, `Audio`, `Video`, `Graphics`, `Internet`, `Office`, `Development`, `System` or the fallback `Utilities`:
+
+1. `store.category_overrides` (exact package name) wins.
+2. Otherwise the first rule in `store.categories` whose keywords match the package name, description or AUR keywords. Words are matched whole; build-variant suffixes like `-git` and `-bin` are ignored.
+3. Otherwise a section hint from the tool (apt sections such as `universe/games`).
+4. Otherwise `store.fallback_category`.
+
+### 7.3 AUR review policy
+
+AUR packages are build scripts written by users. With `store.aur.require_review = true` (the default), `pkg.install` refuses AUR packages unless the request says `"reviewed": true`. The Store shows the PKGBUILD from `pkg.review` first, and `neontvctl pkg install` prints it and asks for confirmation when run in a terminal.
+
+### 7.4 Elevation
+
+`store.elevate` is the command prefix used to gain root: `pkexec` by default, or for example `sudo -n`, `doas -n` or `run0`. Because pkexec clears the environment, variables are passed as `pkexec env LC_ALL=C …`. A polkit authentication agent must be running for pkexec to show a password prompt. NeonTV will ship its own agent in Phase 4; until then, any agent works (polkit-gnome, lxqt-policykit, hyprpolkitagent, …).
+
+### 7.5 Jobs
+
+Changes run as jobs, **one at a time**, because every system package manager holds a global lock. A job emits `pkg.job.queued`, `started`, `progress`, `log` and `finished`. Progress is parsed from the tools' own output:
+
+| Source | Progress |
+|---|---|
+| pacman | resolve 0–5%, download 5–45% (per package), checks 45–50%, install/remove 50–97% (per package), hooks 98% |
+| AUR helper | resolve 0–5%, build 5–75% (per package, from makepkg `==>` lines), checks, install 80–98% |
+| apt | `dlstatus` → 0–40%, `pmstatus` → 40–100% |
+| flatpak | `n/m` and `NN%` from its progress lines |
+
+`pkg.cancel` removes a queued job immediately. For a running job it sends SIGTERM to the job's process group (SIGKILL after 5 s). Steps already running as root through the elevate command cannot be signalled by the user and run to completion; this is a deliberate limit, because aborting a package transaction half-way is worse.
+
+`dry_run: true` returns the exact command lines without running anything.
+
+## 8. neontvctl
+
+```
+neontvctl [--socket PATH] [--json] <command>
+
+ping | version | stats | methods | shutdown
+config get [PATH] [--layer L]
+config set PATH VALUE [--mode-scope] [--persist]     # VALUE: JSON, else a string
+config reset [PATH] [--mode-scope] | reload | save [PATH...]
+config dump [--layer L] [--format json|toml|annotated]
+config keys [PREFIX] | schema | files | diagnostics
+mode get | list | set NAME | cycle [--reverse]
+theme get | set PACK [--persist]
+icon-pack get | set PACK [--persist]                 # alias: icons
+pkg backends | categories
+pkg search QUERY... [--backend ID]... [--limit N]
+pkg info ID | review ID | installed [--backend ID] | updates [--backend ID]
+pkg install ID... [--reviewed] [--dry-run] [--no-wait] [-v]
+pkg remove ID... | upgrade [ID...] [--backend ID]  (same flags)
+pkg jobs [JOB] | cancel JOB
+subscribe [TOPIC...] [--path GLOB...]
+call METHOD [PARAMS_JSON]
+raw                                                  # interactive JSON-RPC console
+spawn [--terminal] -- CMD...
+```
+
+Exit codes: `0` success, `1` the daemon reported an error (or a job failed), `2` the daemon could not be reached.
+
+Examples:
+
+```bash
+neontvctl config set theme.overrides.accent '#00e5ff'
+neontvctl config set grid.columns 5 --mode-scope       # only in the current mode
+neontvctl icon-pack set crt-glow --persist
+neontvctl subscribe config.changed --path grid
+neontvctl pkg search dolphin emulator
+neontvctl pkg install aur:dolphin-emu-git              # shows the PKGBUILD, asks first
+neontvctl call events.emit '{"topic":"my.script.done","data":{"ok":true}}'
+echo 'mode.cycle {"delta":1}' | neontvctl raw
+```
+
+## 9. Theme pack format
+
+> Specification for the Phase 3 theme engine. Selecting a pack (`theme.pack`, `neontvctl theme set`) and the `theme.changed` event work today.
+
+A theme pack is a directory, or a `.tar.gz`/`.tar.zst` archive of one, found in the first of:
+`$XDG_CONFIG_HOME/neontv/themes/`, `$XDG_DATA_HOME/neontv/themes/`, `/usr/local/share/neontv/themes/`, `/usr/share/neontv/themes/`.
+
+```
+<pack>/
+├── theme.toml          # or theme.xml (same structure)
+├── preview.png         # 16:9 preview shown in Options
+├── frames/             # channel tile frames (SVG or PNG, nine-slice)
+├── buttons/            # corner buttons, page arrows, back button
+├── backgrounds/        # images, sprite sheets, GLSL fragment shaders
+├── cursor/             # pointer images (optionally per state)
+├── sounds/             # interface cues (OGG/FLAC/WAV)
+├── music/              # background loops per scene
+├── fonts/              # TTF/OTF registered at load time
+└── icons/              # optional bundled icon pack (section 10)
+```
+
+```toml
+[theme]
+name = "Neon Default"
+version = "1.0.0"
+author = "…"
+license = "CC-BY-4.0"
+variant = "dark"                 # dark | light
+requires = ">=0.1"               # NeonTV version
+
+[palette]                        # every token; theme.overrides wins over these
+background = "#07060d"
+surface = "#12101c"
+surface_alt = "#1b1830"
+text = "#f2ecff"
+text_dim = "#9c94b8"
+accent = "#ff2bd6"
+accent_alt = "#00e5ff"
+tile_frame = "#3a3360"
+tile_glow = "#ff2bd6"
+tile_label = "#f2ecff"
+button = "#1b1830"
+button_text = "#f2ecff"
+urgent = "#ff3860"
+warning = "#ffb020"
+success = "#39ff14"
+progress = "#00e5ff"
+progress_track = "#2a2545"
+selection = "#ff2bd655"
+cursor = "#ffffff"
+
+[fonts]                          # family names, or files in fonts/
+ui = "fonts/Exo2-Regular.ttf"
+title = "fonts/Exo2-Bold.ttf"
+label = "fonts/Exo2-SemiBold.ttf"
+
+[frame]
+image = "frames/tile.svg"
+hover_image = "frames/tile-hover.svg"
+slice = [24, 24, 24, 24]         # nine-slice insets (top, right, bottom, left) in source pixels
+glow = "tile_glow"               # a palette token or a colour
+
+[buttons]
+options = "buttons/options.svg"
+storage = "buttons/storage.svg"
+page_prev = "buttons/prev.svg"
+page_next = "buttons/next.svg"
+back = "buttons/back.svg"
+
+[background]
+kind = "shader"                  # color | image | sprite | shader
+shader = "backgrounds/grid.frag"
+image = "backgrounds/grid.png"   # also the fallback when shaders are unavailable
+sprite = { sheet = "backgrounds/stars.png", frames = 24, fps = 12 }
+
+[cursor]
+pointer = "cursor/pointer.svg"
+hotspot = [4, 2]
+
+[sounds]                         # cue → file; audio.sfx.cues overrides these
+startup = "sounds/startup.ogg"
+tile_hover = "sounds/hover.ogg"
+tile_select = "sounds/select.ogg"
+back = "sounds/back.ogg"
+page_flip = "sounds/page.ogg"
+error = "sounds/error.ogg"
+install_done = "sounds/done.ogg"
+
+[music]                          # scene → loop; audio.bgm.tracks overrides these
+grid = "music/grid.ogg"
+store = "music/store.ogg"
+settings = "music/settings.ogg"
+files = "music/files.ogg"
+```
+
+**Shaders** are GLSL ES fragment shaders run by the compositor's GLES renderer. They get the uniforms `u_time` (seconds), `u_resolution` (pixels), `u_pointer` (pixels), `u_speed` (`theme.background.speed`), `u_accent`, `u_background` and `u_text` (RGBA from the palette). A shader that fails to compile falls back to `background.image`, then to the palette background, and the compile log is reported in a `config.error` event.
+
+**XML form.** `theme.xml` has the same structure: each table is an element and each key an attribute or child element, for example `<theme name="…" variant="dark"><palette accent="#ff2bd6" …/><frame image="frames/tile.svg" slice="24 24 24 24"/></theme>`.
+
+**Hot swap.** When `theme.pack` changes, every component reloads the pack, invalidates textures and sounds by content hash, and re-renders. Nothing restarts. A pack that fails validation is rejected, and the previous pack stays active.
+
+## 10. Icon pack format
+
+> Specification for the Phase 3 asset engine. Selecting a pack (`icons.pack`, `neontvctl icon-pack set`) and the `icons.changed` event work today.
+
+Packs are searched in `icons.search_paths`, which by default covers NeonTV's own directories and then the freedesktop icon directories. A freedesktop icon theme (with an `index.theme`) is also accepted as a pack.
+
+```
+<pack>/
+├── index.toml
+├── scalable/<context>/<name>.svg
+├── <size>x<size>/<context>/<name>.png       # 16 24 32 48 64 96 128 256 512
+└── symbolic/<context>/<name>-symbolic.svg   # monochrome, recoloured with the theme's text colour
+```
+
+```toml
+[pack]
+name = "CRT Glow"
+version = "1.0.0"
+author = "…"
+license = "CC0-1.0"
+inherits = ["hicolor"]           # searched before icons.fallback
+sizes = [16, 24, 32, 48, 64, 128, 256]
+
+[aliases]                        # map application ids to icon names
+"org.mozilla.firefox" = "firefox"
+```
+
+Contexts: `apps`, `actions`, `categories`, `devices`, `mimetypes`, `places`, `status`, and `neontv` for shell glyphs. Shell glyph names: `neontv-options`, `neontv-storage`, `neontv-store`, `neontv-settings`, `neontv-files`, `neontv-terminal`, `neontv-monitor`, `neontv-visualizer`, `neontv-back`, `neontv-page-prev`, `neontv-page-next`, and `neontv-mode-<mode>` for each mode.
+
+**Lookup order:** `icons.overrides` (a name or file path), then the active pack, then its `inherits`, then `icons.fallback`, then a built-in placeholder. Within a pack the order is: exact size at the output scale, the next larger raster, scalable SVG, the next smaller raster. `icons.prefer` breaks ties between SVG and PNG.
+
+**Hot swap.** Rasterised icons are cached per `(pack, name, size, scale, file hash)` within `icons.cache_budget_mb`. `icons.changed` makes every component drop its entries for the old pack and redraw, so newly copied icons show up without a restart. Installing a pack is copying its directory, or unpacking its tarball, into a search path. `neontvctl icon-pack install <archive>` is planned for Phase 3.
+
+## 11. Roadmap
+
+| Phase | Scope | Status |
+|---|---|---|
+| 1 | Core daemon, IPC, hot-reloading configuration, mode profiles, package engine (pacman, AUR via paru/yay, apt, Flatpak), `neontvctl` | **done** |
+| 2 | Wayland compositor (smithay: DRM/KMS, libinput, libseat, Xwayland, winit for nested development), channel grid manager, live thumbnails, focus mode and overlays, hotkey engine, gamepad pointer | next |
+| 3 | Channel grid UI, Homebrew Store channel (Slint), theme engine and asset engine (resvg, tiny-skia, cosmic-text, GLSL backgrounds, sound cues) with hot swap | planned |
+| 4 | Options channel (pages 1/2/3), Storage channel (file manager), polkit agent, session launcher, `PKGBUILD`, `wayland-sessions` entry | planned |

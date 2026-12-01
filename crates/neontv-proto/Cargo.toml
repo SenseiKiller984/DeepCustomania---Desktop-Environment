@@ -1,0 +1,16 @@
+[package]
+name = "neontv-proto"
+description = "NeonTV IPC wire protocol: JSON-RPC 2.0 messages, error codes, names and glob matching"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
