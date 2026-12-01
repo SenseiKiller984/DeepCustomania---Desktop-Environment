@@ -1337,6 +1337,11 @@ extract_to = "beside"
 
 # Session start-up, environment and idle behaviour.
 [session]
+# X11 application support through xwayland-satellite (sets `DISPLAY` for programs the compositor
+# starts). One of: auto, off.
+xwayland = "auto"
+# Command that provides Xwayland; the display (`:N`) is appended.
+xwayland_command = ["xwayland-satellite"]
 # Terminal command used by `process.spawn {"terminal": true}`.
 terminal = ["foot"]
 # Programs started with the session.

@@ -235,7 +235,7 @@ pub enum Curve {
     Linear,
     /// CSS-style cubic Bézier; `x1`/`x2` must be within 0–1.
     CubicBezier { x1: f64, y1: f64, x2: f64, y2: f64 },
-    /// Damped spring; `duration_ms` of the transition becomes a cap.
+    /// Damped spring that runs until it settles (at most 3 s). `animation.speed` scales its clock; a transition's `duration_ms` of 0 disables it.
     Spring { stiffness: f64, damping: f64, mass: f64 },
     /// Discrete jumps.
     Steps { count: u32 },

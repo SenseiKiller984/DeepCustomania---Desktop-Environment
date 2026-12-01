@@ -5,7 +5,9 @@ members = [
     "crates/neontv-ipc",
     "crates/neontv-config",
     "crates/neontv-pkg",
+    "crates/neontv-grid",
     "crates/neontv-daemon",
+    "crates/neontv-compositor",
     "crates/neontvctl",
 ]
 
@@ -23,8 +25,11 @@ neontv-ipc = { path = "crates/neontv-ipc" }
 neontv-config = { path = "crates/neontv-config" }
 neontv-pkg = { path = "crates/neontv-pkg" }
 neontv-daemon = { path = "crates/neontv-daemon" }
+neontv-grid = { path = "crates/neontv-grid" }
 
 anyhow = "1.0.100"
+png = "0.18"
+smithay = { version = "0.7.0", default-features = false }
 clap = { version = "4.6", features = ["derive", "env"] }
 inotify = "0.11"
 futures-util = { version = "0.3", default-features = false }

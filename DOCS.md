@@ -2,7 +2,7 @@
 
 NeonTV is a Linux desktop environment built around a **channel grid**: a 4×3 page of animated 16:9 tiles. Each tile is a channel: an application with a live window preview, a launcher, a system monitor, an audio visualiser, or one of the built-in channels (Homebrew Store, Options, Storage). Everything is configurable at runtime, and every change applies live with no restart and no re-login.
 
-> **Status.** Phase 1 is implemented: the core daemon (`neontvd`), the configuration engine, the IPC protocol, the package engine and `neontvctl`. Every configuration key below is already validated and editable live, but keys for components from later phases (compositor, shell, Store/Options/Storage channels) only take visible effect once those components exist. See [Roadmap](#11-roadmap).
+> **Status.** Phases 1 and 2 are implemented: the core daemon (`neontvd`), the configuration engine, the IPC protocol, the package engine, `neontvctl`, and the Wayland compositor with the channel grid, live previews, focus mode and hotkeys. Every configuration key below is validated and editable live; keys for components from later phases (the shell's visuals, the Store/Options/Storage channels, the theme and sound engines) only take visible effect once those exist. See [Roadmap](#12-roadmap).
 
 > **Names and assets.** NeonTV takes inspiration from console channel menus but uses no third-party trademarks, art, sounds or fonts. UI labels are generic (`Options`, `Storage`, `Homebrew Store`). Theme packs are a NeonTV format; users can install any pack they make or obtain.
 
@@ -11,14 +11,15 @@ Contents:
 1. [Concepts](#1-concepts)
 2. [Architecture](#2-architecture)
 3. [Building and running](#3-building-and-running)
-4. [Configuration engine](#4-configuration-engine)
-5. [Configuration key reference](#5-configuration-key-reference)
-6. [IPC protocol](#6-ipc-protocol)
-7. [Package engine (Homebrew Store)](#7-package-engine-homebrew-store)
-8. [neontvctl](#8-neontvctl)
-9. [Theme pack format](#9-theme-pack-format)
-10. [Icon pack format](#10-icon-pack-format)
-11. [Roadmap](#11-roadmap)
+4. [Compositor](#4-compositor)
+5. [Configuration engine](#5-configuration-engine)
+6. [Configuration key reference](#6-configuration-key-reference)
+7. [IPC protocol](#7-ipc-protocol)
+8. [Package engine (Homebrew Store)](#8-package-engine-homebrew-store)
+9. [neontvctl](#9-neontvctl)
+10. [Theme pack format](#10-theme-pack-format)
+11. [Icon pack format](#11-icon-pack-format)
+12. [Roadmap](#12-roadmap)
 
 ---
 
@@ -45,7 +46,7 @@ Contents:
 | `expert` | Inherits `advanced`, adds frame-time graphs, the IPC monitor, traffic logging and an FPS overlay. |
 | `custom` | Your own mix. By default: `classic` plus `advanced` telemetry and `barebones` audio. |
 
-Modes are plain data in `[modes.<name>]` (see [4.5](#45-mode-profiles)). Edit them, or add your own.
+Modes are plain data in `[modes.<name>]` (see [5.5](#55-mode-profiles)). Edit them, or add your own.
 
 ## 2. Architecture
 
@@ -56,9 +57,10 @@ Modes are plain data in `[modes.<name>]` (see [4.5](#45-mode-profiles)). Edit th
             │ package job queue ─▶ pacman · paru/yay · apt-get · flatpak (one at a time)      │
             └───────────────▲──────────────────▲──────────────────▲───────────────▲──────────┘
                             │                  │                  │               │
-                 neontv-compositor     neontv-shell      Store / Options /    neontvctl
-                 (provider "grid",     (provider         Storage channels     scripts, hotkeys
-                  "window", …)          "channel", …)     (Slint apps)
+                 neontv-compositor     Store / Options /    neontvctl
+                 (providers grid,      Storage channels     scripts
+                  channel, window,     (Slint apps,
+                  compositor, session)  Phases 3–4)
 ```
 
 Every component is a separate process that talks to the others only through `neontvd`. A crash in one component never takes down the configuration engine or the others, and any component can be restarted on its own.
@@ -66,22 +68,31 @@ Every component is a separate process that talks to the others only through `neo
 | Crate | Kind | Purpose |
 |---|---|---|
 | `neontv-proto` | lib | Wire types (JSON-RPC 2.0), error codes, method/topic names, glob matching. |
-| `neontv-ipc` | lib | Blocking client: calls, subscriptions, provider serving, raw lines. |
+| `neontv-ipc` | lib | Blocking client (calls, subscriptions, provider serving, raw lines) and a background bridge for components with their own event loop. |
 | `neontv-config` | lib | Typed schema, layered loader, mode profiles, path edits, diffs, persistence, generated docs. |
 | `neontv-pkg` | lib | Package backends (pacman, AUR, apt, Flatpak), progress parsers, job runner. |
 | `neontv-daemon` | lib + `neontvd` | The hub: IPC server, live config, hot reload, package jobs, process spawning. |
+| `neontv-grid` | lib | The channel grid as plain logic: layout for any output and aspect, window-to-channel routing, navigation, hit testing, focus-mode zoom, easing curves and springs. No Wayland dependency. |
+| `neontv-compositor` | lib + `neontv-compositor` | The smithay-based Wayland compositor: protocols, rendering, input, hotkeys, IPC provider; udev, winit and headless backends. |
 | `neontvctl` | bin | Command-line control. |
 
 **Zero-restart rule.** A configuration change becomes a list of leaf-level `config.changed` events. Every component applies changes from those events. `neontvd` applies its own settings live too: log level, socket path (it re-binds and existing connections survive), file watching, IPC limits, package backends.
 
 ## 3. Building and running
 
-Requirements: Rust 1.88 or newer and a C compiler (used to build the TLS library). Phase 1 links no system libraries beyond libc.
+Requirements: Rust 1.88 or newer and a C compiler. The compositor also needs the development files of libudev, libinput, libseat, gbm, libdrm, xkbcommon, wayland and pixman:
+
+```bash
+sudo pacman -S --needed libinput seatd mesa libxkbcommon wayland pixman                      # Arch
+sudo apt install libudev-dev libinput-dev libseat-dev libgbm-dev libdrm-dev libxkbcommon-dev libwayland-dev libpixman-1-dev   # Debian/Ubuntu
+```
+
+Running on hardware needs an EGL/GLES driver (Mesa or vendor) and seatd or logind.
 
 ```bash
 cargo build --release          # or: make
 cargo test --workspace         # or: make test
-sudo make install PREFIX=/usr  # installs neontvd, neontvctl, the sample config and DOCS.md
+sudo make install PREFIX=/usr  # installs neontvd, neontv-compositor, neontvctl, the sample config and DOCS.md
 ```
 
 Run the daemon (normally the session launcher does this):
@@ -101,9 +112,71 @@ neontvd --print-socket
 
 Processes started through `process.spawn` get `NEONTV_SOCKET` pointing at the running daemon.
 
-## 4. Configuration engine
+## 4. Compositor
 
-### 4.1 Files and precedence
+`neontv-compositor` is a Wayland compositor built on [smithay](https://github.com/Smithay/smithay). It owns the screen, routes every window into a channel, draws the channel grid with live previews, and handles input and hotkeys. It runs standalone with a local copy of the configuration; when `neontvd` is running it follows configuration changes live and provides the `grid`, `channel`, `window`, `compositor` and `session` IPC namespaces.
+
+### 4.1 Running it
+
+| Backend | Use | Command |
+|---|---|---|
+| `udev` | A real session from a TTY: DRM/KMS output, libinput devices, a libseat session (seatd or logind) | `neontv-compositor --backend udev` |
+| `winit` | A window inside an existing Wayland or X11 desktop, for development | `neontv-compositor --backend winit` |
+| `headless` | Software rendering into memory, for tests, CI and screenshots; input is driven over IPC | `neontv-compositor --backend headless --size 1920x1080` |
+
+`--backend auto` (the default) picks winit when `WAYLAND_DISPLAY` or `DISPLAY` is set and udev otherwise. Other flags: `--socket-name` (Wayland socket name), `--ipc-socket`, `--no-ipc`, `--config` (used until neontvd answers), and `--exec CMD` (repeatable) to start programs once ready.
+
+Programs the compositor starts (`--exec`, a channel's `exec`, hotkeys calling `process.spawn`) get `WAYLAND_DISPLAY`, `NEONTV_SOCKET`, `session.env`, and `DISPLAY` when X11 support is running. **X11 applications** run through [xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite) when it is installed (`session.xwayland = "auto"`, the default).
+
+### 4.2 Windows and channels
+
+A window is routed when it first commits, once its `app_id` and title are known. The first rule that applies wins:
+
+1. a `windows.rules` entry matching its `app_id`/`title` globs (it may choose the channel and the presentation);
+2. a dialog (a window with a parent) becomes an overlay of its parent's channel (`windows.dialogs_as_overlay`);
+3. a pinned channel with the same `app_id` (`foot` goes to the Terminal channel);
+4. an existing channel of the same app (`channels.group_by_app`);
+5. otherwise a new channel in a free slot (`channels.new_window_slot`, `channels.remember_slots`, up to `channels.max_pages` pages).
+
+With `channels.auto_assign_windows = false`, or when every slot is taken, the window floats over the focused channel. A channel created for a window disappears with its last window; pinned channels stay.
+
+Focus-mode windows are sized to the focus area (`focus.letterbox` with `display.aspect`) and told they are maximised. Overlays get the `windows.overlay` size; dialogs keep their own size and are centred. Decorations are server-side by default: the grid frames channels and nothing is drawn around focused windows. `windows.decorations = "client"` lets applications draw their own.
+
+### 4.3 The grid
+
+* **Layout:** `grid.columns × grid.rows` tiles of `grid.tile_aspect`, separated by `grid.gap`, inside `grid.margin` of the safe area (`display.aspect`, `display.safe_area_margin`). The corner buttons sit below the grid; page arrows and dots appear when there is more than one page.
+* **Live previews:** each channel's main window is drawn scaled into its tile. Previewed windows get frame callbacks at `grid.thumbnail_fps`, windows in focus every frame, and hidden windows once a second, so apps off screen do not render at full rate. `grid.live_previews = false` shows channel art instead.
+* **Motion:** a hovered tile grows and lifts (`grid.hover_scale`, `grid.hover_lift`, `animation.transitions.tile_hover`, a spring by default). Pages slide (`page_flip`). Opening a channel zooms its tile to full screen (`channel_open`, `focus.zoom_from_tile`) and closing zooms back (`channel_close`). `animation.enabled` and `animation.speed` apply to all of them.
+* **Modes:** Bare Bones draws a wireframe grid in `barebones.outline_color` on `barebones.background`, without previews, and outlines the focused window. Store mode makes `grid.home` open the Store channel. Advanced and Expert publish `compositor.frame` timing events; their on-screen graphs arrive with the Phase 3 shell.
+* **Placeholders:** Phase 2 draws the shell with flat shapes in theme colours. Tile labels, the clock, icons, textured frames, rounded corners, theme backgrounds and the cursor theme arrive with the Phase 3 asset engine.
+
+### 4.4 Input
+
+On the grid (no window has keyboard focus):
+
+| Input | Action |
+|---|---|
+| Pointer over a tile or button | Hover emphasis |
+| Left click | Open the channel, press the corner button, or flip the page (arrows) |
+| Scroll | Flip pages |
+| Arrow keys | Move the selection, across pages; Down from the bottom row reaches the corner buttons |
+| Enter, Space | Activate the selection |
+| Page Up / Page Down | Flip pages |
+| Home | `grid.home` |
+
+In focus mode, keyboard and pointer go to the channel's windows. The back button (`focus.back_button_placement`) returns to the grid, and clicking an overlay raises it.
+
+**Hotkeys** (`hotkeys.bindings`) are matched before anything reaches a window, with chords and per-mode bindings. The compositor runs the methods of its own namespaces (and `process.spawn`, so children inherit the session environment) and forwards everything else (`mode.set`, `config.reload`, …) to `neontvd`. Keyboard layout, options and repeat follow `input.keyboard` live. On the udev backend, libinput devices get the `input.pointer` and `input.touchpad` settings when they appear, and Ctrl+Alt+F1…F12 switch virtual terminals.
+
+### 4.5 Protocols
+
+Supported: xdg-shell (toplevels and popups), xdg-decoration, wlr-layer-shell (bars, notification daemons and launchers, with exclusive keyboard focus), wl_shm, linux-dmabuf (winit and udev backends), viewporter, wl_data_device and primary selection (clipboard, drag and drop), wl_output and xdg-output.
+
+Not yet: popup grabs (popups do not close on outside clicks), more than one monitor on the udev backend (the first connected display is used; connector changes trigger a re-scan), screencopy, session lock, gamepad pointer, relative pointer and pointer constraints.
+
+## 5. Configuration engine
+
+### 5.1 Files and precedence
 
 Files are TOML. They are merged in this order, later files winning:
 
@@ -114,7 +187,7 @@ Files are TOML. They are merged in this order, later files winning:
 
 You only write the keys you want to change. Tables merge key by key. Arrays and scalars replace the value below them.
 
-### 4.2 Effective configuration
+### 5.2 Effective configuration
 
 ```
 base      = defaults ⊕ system ⊕ user ⊕ conf.d
@@ -125,19 +198,19 @@ effective = base ⊕ mode profile ⊕ runtime(mode scope) ⊕ runtime(global)
 
 **The newest edit wins.** When a file changes on disk, any older runtime override of the keys that changed is dropped, so editing the file always takes effect. Overrides of keys the file did not change are kept. `config.save` writes runtime overrides into the user file and clears them. `config.reset` drops them.
 
-### 4.3 Hot reload and validation
+### 5.3 Hot reload and validation
 
 `neontvd` watches the config directories with inotify (`engine.watch`). It reloads `engine.debounce_ms` after the last write, and handles atomic-rename saves, newly created `conf.d` directories and config directories that do not exist yet.
 
 Every candidate configuration is fully validated before it takes effect: types, ranges, references between keys (modes, curves, channel slots, hotkey syntax) and the other mode profiles. If a reload is invalid, **the running configuration is kept** and a `config.error` event lists the problems. At start-up a broken file is skipped with an error diagnostic, so the session always starts. Unknown keys produce warnings, or errors when `engine.strict = true`. Read them with `neontvctl config diagnostics`.
 
-### 4.4 Paths
+### 5.4 Paths
 
 Configuration paths are dotted: `grid.columns`, `channels.pinned[2].title`. Segments containing special characters are quoted: `hotkeys.bindings."$leader+Return".call`. On the command line, bare segments may contain `$` and `+`, so `hotkeys.bindings.$leader+Return.call` also works.
 
 New keys can be added under the open map sections: `modes`, `display.outputs`, `theme.overrides`, `animation.curves`, `cursor.gamepad.buttons`, `hotkeys.bindings`, `audio.sfx.cues`, `audio.bgm.tracks`, `icons.overrides`, `store.category_overrides`, `files.open_with`, `session.env`, and inside a mode's `overrides`/`compose` and a binding's `params`. Anywhere else, an unknown path is rejected with `UNKNOWN_PATH`.
 
-### 4.5 Mode profiles
+### 5.5 Mode profiles
 
 ```toml
 [modes.presentation]
@@ -158,7 +231,7 @@ enabled = false
 * `overrides` may not set `modes` or `general.mode`; those keys are ignored.
 * Switch with `neontvctl mode set presentation`, `mode.cycle` (order from `general.mode_cycle`), or a hotkey. A switch emits `mode.changed` plus `config.changed` for every leaf that changed.
 
-### 4.6 Hotkeys are IPC calls
+### 5.6 Hotkeys are IPC calls
 
 Every binding names an IPC method and its parameters, so anything callable over IPC can be bound to a key:
 
@@ -175,7 +248,7 @@ modes = ["classic", "advanced"]            # only active in these modes
 
 `$leader` expands to `hotkeys.leader`. Bindings are executed by the compositor (Phase 2); they are already validated and editable.
 
-## 5. Configuration key reference
+## 6. Configuration key reference
 
 Generated from the schema. Regenerate with `NEONTV_BLESS=1 cargo test -p neontv-config`; a test fails if this section or `data/neontv.toml` is out of date. The same data is available at runtime via `neontvctl config keys [prefix]` and `config.keys`. The JSON Schema is available via `config.schema`.
 
@@ -739,6 +812,8 @@ Session start-up, environment and idle behaviour.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
+| `session.xwayland` | enum | `"auto"` | X11 application support through xwayland-satellite (sets `DISPLAY` for programs the compositor starts). Values: `auto` (Start `xwayland-satellite` when it is installed), `off` (Never run X11 applications). |
+| `session.xwayland_command` | array of string | `["xwayland-satellite"]` | Command that provides Xwayland; the display (`:N`) is appended. |
 | `session.terminal` | array of string | `["foot"]` | Terminal command used by `process.spawn {"terminal": true}`. |
 | `session.autostart` | array of table | `[]` | Programs started with the session. |
 | **`session.autostart[]`** | table | | A program started with the session. |
@@ -767,9 +842,9 @@ A mode profile.
 | `modes.<name>.overrides` | table (free-form) | `{}` | Partial configuration applied while this mode is active. May not contain `modes` or `general.mode`. |
 <!-- END CONFIG REFERENCE -->
 
-## 6. IPC protocol
+## 7. IPC protocol
 
-### 6.1 Transport
+### 7.1 Transport
 
 * **Socket:** `ipc.socket_path` if set, else `$NEONTV_SOCKET`, else `$XDG_RUNTIME_DIR/neontv/neontv.sock`, else `/tmp/neontv-$UID/neontv.sock`. The directory is created `0700` and the socket is `0600`. A stale socket file is replaced; a live one makes the second daemon refuse to start.
 * **Access control:** peer credentials (`SO_PEERCRED`) are checked on connect. Only the daemon's own uid and `ipc.allowed_uids` are accepted.
@@ -781,7 +856,7 @@ A mode profile.
 ← {"jsonrpc":"2.0","id":1,"result":{"generation":2,"mode":"classic","changes":[{"path":"grid.columns","old":4,"new":5}],"warnings":[]}}
 ```
 
-### 6.2 Errors
+### 7.2 Errors
 
 | Code | Name | Meaning |
 |---|---|---|
@@ -801,9 +876,9 @@ A mode profile.
 | -32008 | `NOT_FOUND` | Unknown job or subscription. |
 | -32010 | `PKG_ERROR` | A package tool failed. |
 | -32011 | `PKG_BACKEND_UNAVAILABLE` | Backend disabled, or its tools are missing. |
-| -32012 | `PKG_REVIEW_REQUIRED` | AUR install without `"reviewed": true` (see [7.3](#73-aur-review-policy)). `data` names the packages. |
+| -32012 | `PKG_REVIEW_REQUIRED` | AUR install without `"reviewed": true` (see [8.3](#83-aur-review-policy)). `data` names the packages. |
 
-### 6.3 Events
+### 7.3 Events
 
 Subscribe with `events.subscribe {"topics": [glob...], "paths": [glob...]}`. Events arrive as notifications:
 
@@ -835,17 +910,25 @@ Subscribe with `events.subscribe {"topics": [glob...], "paths": [glob...]}`. Eve
 | `pkg.job.log` | `job`, `stream` (`stdout`/`stderr`), `line` |
 | `pkg.job.finished` | `job`, `outcome: {success, exit_code, cancelled, error}` |
 
-Clients can publish their own topics with `events.emit` (for example `compositor.frame`). Topics in the daemon's namespaces are reserved.
+Clients can publish their own topics with `events.emit`. Topics in the daemon's namespaces are reserved. The compositor publishes:
 
-### 6.4 Providers
+| Topic | Data |
+|---|---|
+| `window.opened` | `window`, `app_id`, `title`, `channel`, `created_channel` |
+| `window.closed` | `window`, `channel`, `channel_removed` |
+| `channel.opened` / `channel.closed` | `channel` |
+| `grid.page` | `page` |
+| `compositor.frame` | `fps`, `avg_ms`, `max_ms`, once a second while `telemetry.enabled` |
+
+### 7.4 Providers
 
 A component claims a namespace with `provider.register {"namespace": "grid"}`. Calls to `grid.*` from any client are then forwarded to it. The daemon rewrites the id to `"r<n>"`, waits up to `ipc.provider_timeout_ms` for the provider's response, and relays it to the caller with the original id. Notifications are forwarded without waiting. When the provider disconnects, the namespace is released and pending calls fail with `PROVIDER_UNAVAILABLE`.
 
 Reserved namespaces: `neontv`, `config`, `mode`, `events`, `provider`, `pkg`, `process`, `theme`, `icons`, `client`, `ipc`.
 
-Namespaces planned for later phases: `grid` (`grid.home`, `grid.page`), `channel` (`channel.open`), `window` (`window.close`) and `session` (`session.exit`). They are already used by the default hotkeys and corner buttons.
+`neontv-compositor` provides `grid`, `channel`, `window`, `compositor` and `session` (see [7.5](#75-method-reference)); the default hotkeys and corner buttons call them.
 
-### 6.5 Method reference
+### 7.5 Method reference
 
 Parameters are named (a JSON object). Unless noted, results are returned immediately.
 
@@ -900,7 +983,7 @@ Parameters are named (a JSON object). Unless noted, results are returned immedia
 | `provider.list` | – | `{namespace: client_id}` |
 | `process.spawn` | `cmd: [..]`, `terminal`: bool (prefix `session.terminal`), `env`, `cwd` | `pid`, `argv`; later `process.exited` |
 
-**Packages** (see [section 7](#7-package-engine-homebrew-store))
+**Packages** (see [section 8](#8-package-engine-homebrew-store))
 
 | Method | Params | Result |
 |---|---|---|
@@ -919,9 +1002,34 @@ Parameters are named (a JSON object). Unless noted, results are returned immedia
 
 A `Package` is `{id, backend, name, version, description, repo, installed, installed_version, category, url, votes, popularity, maintainer, out_of_date, keywords}`.
 
-## 7. Package engine (Homebrew Store)
+**Compositor** (provided by `neontv-compositor`)
 
-### 7.1 Backends
+| Method | Params | Result |
+|---|---|---|
+| `grid.home` | – | Back to the grid (in Store mode: open the Store); returns the grid state |
+| `grid.page` | `delta` (default 1) or `index` | `page` |
+| `grid.select` | `direction`: `left`\|`right`\|`up`\|`down` | `selection` |
+| `grid.activate` | – | `action` taken for the selection |
+| `grid.state` | – | `view`, `page`, `pages`, `selection`, `hover`, `layout`, `tiles` |
+| `channel.list` | – | channels with `kind`, `page`, `slot`, `windows`, `overlays`, `focused` |
+| `channel.open` | `channel`, or `page` + `slot` | `channel`; starts its `exec` when it has no window |
+| `channel.close` | – | `true` (back to the grid) |
+| `channel.move` | `channel`, `page`, `slot` | `true`; swaps with whatever is there |
+| `window.list` | – | windows with `id`, `app_id`, `title`, `channel`, `presentation`, `geometry` |
+| `window.close` | `id` (default: the focused window) | `true` (asks the client to close) |
+| `window.focus` | `id` | `true`; opens its channel with that window on top |
+| `compositor.state` | – | `backend`, `wayland_display`, `xwayland_display`, output size, counts, `ipc` |
+| `compositor.screenshot` | `path` | `path`, `width`, `height` (headless backend) |
+| `compositor.pointer` | `x`, `y` | synthetic pointer motion; returns position and hover |
+| `compositor.click` | `x`?, `y`?, `button`? | synthetic click |
+| `compositor.key` | `codes`: evdev key codes | synthetic key presses (pressed in order, released in reverse); returns `view`, `selection`, `mode` |
+| `session.exit` | – | `true`; stops the compositor |
+
+The synthetic input methods exist for automation and tests (the headless backend has no input devices).
+
+## 8. Package engine (Homebrew Store)
+
+### 8.1 Backends
 
 `store.backends` lists backends in priority order. Backends whose tools are missing are skipped automatically, so the same configuration works on Arch, Debian/Ubuntu, Fedora with Flatpak, and so on.
 
@@ -936,7 +1044,7 @@ All tools run with `LC_ALL=C` so their output can be parsed reliably. Package id
 
 Upgrading a subset of pacman packages is done as `-Syu --needed <pkgs>`, because Arch does not support partial upgrades. `store.pacman.sysupgrade_on_install` applies the same rule to installs.
 
-### 7.2 Categories
+### 8.2 Categories
 
 The AUR and pacman have no categories. NeonTV assigns one of `Emulators`, `Games`, `Audio`, `Video`, `Graphics`, `Internet`, `Office`, `Development`, `System` or the fallback `Utilities`:
 
@@ -945,15 +1053,15 @@ The AUR and pacman have no categories. NeonTV assigns one of `Emulators`, `Games
 3. Otherwise a section hint from the tool (apt sections such as `universe/games`).
 4. Otherwise `store.fallback_category`.
 
-### 7.3 AUR review policy
+### 8.3 AUR review policy
 
 AUR packages are build scripts written by users. With `store.aur.require_review = true` (the default), `pkg.install` refuses AUR packages unless the request says `"reviewed": true`. The Store shows the PKGBUILD from `pkg.review` first, and `neontvctl pkg install` prints it and asks for confirmation when run in a terminal.
 
-### 7.4 Elevation
+### 8.4 Elevation
 
 `store.elevate` is the command prefix used to gain root: `pkexec` by default, or for example `sudo -n`, `doas -n` or `run0`. Because pkexec clears the environment, variables are passed as `pkexec env LC_ALL=C …`. A polkit authentication agent must be running for pkexec to show a password prompt. NeonTV will ship its own agent in Phase 4; until then, any agent works (polkit-gnome, lxqt-policykit, hyprpolkitagent, …).
 
-### 7.5 Jobs
+### 8.5 Jobs
 
 Changes run as jobs, **one at a time**, because every system package manager holds a global lock. A job emits `pkg.job.queued`, `started`, `progress`, `log` and `finished`. Progress is parsed from the tools' own output:
 
@@ -968,7 +1076,7 @@ Changes run as jobs, **one at a time**, because every system package manager hol
 
 `dry_run: true` returns the exact command lines without running anything.
 
-## 8. neontvctl
+## 9. neontvctl
 
 ```
 neontvctl [--socket PATH] [--json] <command>
@@ -1009,7 +1117,7 @@ neontvctl call events.emit '{"topic":"my.script.done","data":{"ok":true}}'
 echo 'mode.cycle {"delta":1}' | neontvctl raw
 ```
 
-## 9. Theme pack format
+## 10. Theme pack format
 
 > Specification for the Phase 3 theme engine. Selecting a pack (`theme.pack`, `neontvctl theme set`) and the `theme.changed` event work today.
 
@@ -1110,7 +1218,7 @@ files = "music/files.ogg"
 
 **Hot swap.** When `theme.pack` changes, every component reloads the pack, invalidates textures and sounds by content hash, and re-renders. Nothing restarts. A pack that fails validation is rejected, and the previous pack stays active.
 
-## 10. Icon pack format
+## 11. Icon pack format
 
 > Specification for the Phase 3 asset engine. Selecting a pack (`icons.pack`, `neontvctl icon-pack set`) and the `icons.changed` event work today.
 
@@ -1143,11 +1251,11 @@ Contexts: `apps`, `actions`, `categories`, `devices`, `mimetypes`, `places`, `st
 
 **Hot swap.** Rasterised icons are cached per `(pack, name, size, scale, file hash)` within `icons.cache_budget_mb`. `icons.changed` makes every component drop its entries for the old pack and redraw, so newly copied icons show up without a restart. Installing a pack is copying its directory, or unpacking its tarball, into a search path. `neontvctl icon-pack install <archive>` is planned for Phase 3.
 
-## 11. Roadmap
+## 12. Roadmap
 
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Core daemon, IPC, hot-reloading configuration, mode profiles, package engine (pacman, AUR via paru/yay, apt, Flatpak), `neontvctl` | **done** |
-| 2 | Wayland compositor (smithay: DRM/KMS, libinput, libseat, Xwayland, winit for nested development), channel grid manager, live thumbnails, focus mode and overlays, hotkey engine, gamepad pointer | next |
-| 3 | Channel grid UI, Homebrew Store channel (Slint), theme engine and asset engine (resvg, tiny-skia, cosmic-text, GLSL backgrounds, sound cues) with hot swap | planned |
-| 4 | Options channel (pages 1/2/3), Storage channel (file manager), polkit agent, session launcher, `PKGBUILD`, `wayland-sessions` entry | planned |
+| 2 | Wayland compositor (smithay; udev/DRM, winit and headless backends), channel grid with live previews, window routing, focus mode and overlays, hotkey engine, layer-shell, dmabuf, X11 apps through xwayland-satellite | **done** |
+| 3 | Channel grid visuals (labels, clock, icons, frames, telemetry graphs), Homebrew Store channel (Slint), theme engine and asset engine (resvg, tiny-skia, cosmic-text, GLSL backgrounds, sound cues) with hot swap, gamepad pointer | next |
+| 4 | Options channel (pages 1/2/3), Storage channel (file manager), polkit agent, session launcher, `PKGBUILD`, `wayland-sessions` entry, multiple monitors, session lock, screencopy, popup grabs | planned |

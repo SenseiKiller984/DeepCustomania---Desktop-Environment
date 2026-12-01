@@ -22,6 +22,9 @@ use std::time::Duration;
 
 pub use neontv_proto as proto;
 
+pub mod bridge;
+pub use bridge::{Bridge, BridgeEvent};
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("cannot reach neontvd at {path}: {source}")]

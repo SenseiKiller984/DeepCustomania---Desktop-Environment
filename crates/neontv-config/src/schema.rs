@@ -1716,8 +1716,23 @@ section! {
     }
 }
 
+choice! {
+    pub enum XwaylandMode {
+        /// Start `xwayland-satellite` when it is installed.
+        #[default]
+        Auto,
+        /// Never run X11 applications.
+        Off,
+    }
+}
+
 section! {
     pub struct Session {
+        /// X11 application support through xwayland-satellite (sets `DISPLAY` for programs the compositor starts).
+        pub xwayland: XwaylandMode,
+        /// Command that provides Xwayland; the display (`:N`) is appended.
+        #[default(svec(&["xwayland-satellite"]))]
+        pub xwayland_command: Vec<String>,
         /// Terminal command used by `process.spawn {"terminal": true}`.
         #[default(svec(&["foot"]))]
         pub terminal: Vec<String>,

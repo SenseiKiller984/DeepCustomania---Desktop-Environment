@@ -1,0 +1,516 @@
+//! The compositor's side of the IPC bus: it provides the `grid`, `channel`,
+//! `window`, `compositor` and `session` namespaces, follows configuration
+//! changes live, and publishes window/channel events.
+
+use crate::state::Neon;
+use neontv_config::Config;
+use neontv_config::path::{self, ConfigPath};
+use neontv_grid::{Dir, View, WindowId};
+use neontv_ipc::proto::{Id, RpcError, code};
+use neontv_ipc::{Bridge, BridgeEvent};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// Namespaces the compositor answers for.
+pub const NAMESPACES: &[&str] = &["grid", "channel", "window", "compositor", "session"];
+
+#[derive(Debug)]
+enum Pending {
+    ConfigGet,
+    Ignore(String),
+}
+
+/// Connection to `neontvd` (optional: the compositor also runs standalone).
+#[derive(Debug, Default)]
+pub struct Ipc {
+    bridge: Option<Bridge>,
+    pending: HashMap<Id, Pending>,
+}
+
+impl Ipc {
+    pub fn disabled() -> Self {
+        Self::default()
+    }
+
+    pub fn connect(path: PathBuf, tx: smithay::reexports::calloop::channel::Sender<BridgeEvent>) -> Self {
+        let bridge = Bridge::spawn(path, Duration::from_secs(1), move |ev| {
+            let _ = tx.send(ev);
+        });
+        Self { bridge: Some(bridge), pending: HashMap::new() }
+    }
+
+    pub fn socket_path(&self) -> Option<&Path> {
+        self.bridge.as_ref().map(|b| b.path().as_path())
+    }
+
+    pub fn connected(&self) -> bool {
+        self.bridge.as_ref().is_some_and(Bridge::is_connected)
+    }
+
+    fn call(&mut self, method: &str, params: Value, pending: Pending) {
+        if let Some(b) = &self.bridge
+            && let Ok(id) = b.call(method, params)
+        {
+            self.pending.insert(id, pending);
+        }
+    }
+
+    /// Publish an event on the bus (dropped when not connected).
+    pub fn emit(&mut self, topic: &str, data: Value) {
+        if self.connected() {
+            self.call("events.emit", json!({"topic": topic, "data": data}), Pending::Ignore("events.emit".into()));
+        }
+    }
+
+    /// Forward a call we do not handle to the daemon.
+    pub fn forward(&mut self, method: &str, params: Value) -> Result<(), String> {
+        if !self.connected() {
+            return Err(format!("{method}: neontvd is not running"));
+        }
+        self.call(method, params, Pending::Ignore(method.to_owned()));
+        Ok(())
+    }
+
+    pub fn respond(&self, id: Id, result: Result<Value, RpcError>) {
+        if let Some(b) = &self.bridge {
+            let _ = b.respond(id, result);
+        }
+    }
+}
+
+/// Outcome of a local call.
+#[derive(Debug)]
+pub enum Local {
+    Done(Result<Value, RpcError>),
+    /// Answered later (screenshots).
+    Deferred,
+    NotLocal,
+}
+
+fn params<T: for<'de> Deserialize<'de> + Default>(v: &Value) -> Result<T, RpcError> {
+    if v.is_null() {
+        return Ok(T::default());
+    }
+    serde_json::from_value(v.clone()).map_err(RpcError::invalid_params)
+}
+
+impl Neon {
+    pub fn on_bridge_event(&mut self, ev: BridgeEvent) {
+        match ev {
+            BridgeEvent::Connected => {
+                tracing::info!("connected to neontvd");
+                self.ipc.call(
+                    "neontv.hello",
+                    json!({"client": "neontv-compositor"}),
+                    Pending::Ignore("neontv.hello".into()),
+                );
+                for ns in NAMESPACES {
+                    self.ipc.call(
+                        "provider.register",
+                        json!({"namespace": ns}),
+                        Pending::Ignore(format!("provider.register {ns}")),
+                    );
+                }
+                self.ipc.call(
+                    "events.subscribe",
+                    json!({"topics": ["config.changed"]}),
+                    Pending::Ignore("events.subscribe".into()),
+                );
+                self.ipc.call("config.get", json!({}), Pending::ConfigGet);
+            }
+            BridgeEvent::Disconnected(reason) => {
+                tracing::info!("neontvd not reachable ({reason}); running with local configuration")
+            }
+            BridgeEvent::Response(r) => {
+                let pending = r.id.as_ref().and_then(|id| self.ipc.pending.remove(id));
+                match (pending, r.into_result()) {
+                    (Some(Pending::ConfigGet), Ok(v)) => match serde_json::from_value::<Config>(v) {
+                        Ok(cfg) => self.apply_config(cfg),
+                        Err(e) => tracing::warn!("configuration from neontvd did not parse: {e}"),
+                    },
+                    (Some(Pending::ConfigGet), Err(e)) => tracing::warn!("config.get failed: {e}"),
+                    (Some(Pending::Ignore(what)), Err(e)) => tracing::warn!("{what}: {e}"),
+                    _ => {}
+                }
+            }
+            BridgeEvent::Event(ev) if ev.topic == "config.changed" => self.apply_changes(&ev.data),
+            BridgeEvent::Event(_) => {}
+            BridgeEvent::Call(req) => {
+                let Some(id) = req.id.clone() else {
+                    let _ = self.call_local(&req.method, req.params(), None);
+                    return;
+                };
+                match self.call_local(&req.method, req.params(), Some(id.clone())) {
+                    Local::Done(r) => self.ipc.respond(id, r),
+                    Local::Deferred => {}
+                    Local::NotLocal => self.ipc.respond(id, Err(RpcError::method_not_found(&req.method))),
+                }
+            }
+        }
+    }
+
+    /// Apply `config.changed` leaf changes to the local copy.
+    fn apply_changes(&mut self, data: &Value) {
+        let mut value = self.cfg_value.clone();
+        for c in data.get("changes").and_then(Value::as_array).into_iter().flatten() {
+            let Some(p) = c.get("path").and_then(Value::as_str).and_then(|p| p.parse::<ConfigPath>().ok()) else {
+                continue;
+            };
+            match c.get("new") {
+                Some(Value::Null) | None => {
+                    path::remove(&mut value, &p);
+                }
+                Some(v) => {
+                    let _ = path::set(&mut value, &p, v.clone());
+                }
+            }
+        }
+        match serde_json::from_value::<Config>(value) {
+            Ok(cfg) => self.apply_config(cfg),
+            Err(e) => tracing::warn!("cannot apply configuration change: {e}"),
+        }
+    }
+
+    /// Apply a complete configuration live.
+    pub fn apply_config(&mut self, cfg: Config) {
+        let keyboard_changed = cfg.input.keyboard != self.cfg.input.keyboard;
+        self.cfg = cfg;
+        self.cfg_value = serde_json::to_value(&self.cfg).expect("config serializes");
+        let now = self.now();
+        self.grid.reconfigure(&self.cfg, now);
+        let (hotkeys, errors) = crate::hotkeys::Hotkeys::from_config(&self.cfg);
+        for e in errors {
+            tracing::warn!("hotkey {e}");
+        }
+        if hotkeys.is_empty() && self.cfg.hotkeys.enabled {
+            tracing::warn!("no usable hotkeys configured");
+        }
+        self.hotkeys = hotkeys;
+        if keyboard_changed {
+            let kb = self.cfg.input.keyboard.clone();
+            let keyboard = self.seat.get_keyboard().expect("keyboard");
+            let xkb = smithay::input::keyboard::XkbConfig {
+                rules: &kb.rules,
+                model: &kb.model,
+                layout: &kb.layout,
+                variant: &kb.variant,
+                options: Some(kb.options.clone()),
+            };
+            if let Err(e) = keyboard.set_xkb_config(self, xkb) {
+                tracing::warn!("keyboard layout {:?}: {e:?}", kb.layout);
+            }
+            keyboard.change_repeat_info(kb.repeat_rate as i32, kb.repeat_delay as i32);
+        }
+        self.configure_all();
+        self.update_focus();
+        self.dirty = true;
+    }
+
+    /// Run a method from a hotkey or corner button: locally when it is ours,
+    /// otherwise through neontvd.
+    pub fn invoke(&mut self, method: &str, params: Value) {
+        match self.call_local(method, &params, None) {
+            Local::Done(Err(e)) => tracing::warn!("{method}: {}", e.message),
+            Local::Done(Ok(_)) | Local::Deferred => {}
+            Local::NotLocal => {
+                if let Err(e) = self.ipc.forward(method, params) {
+                    tracing::warn!("{e}");
+                }
+            }
+        }
+    }
+
+    fn state_json(&self) -> Value {
+        let now = self.now();
+        let frame = self.grid.frame(now);
+        json!({
+            "view": self.grid.view(),
+            "page": self.grid.page(),
+            "pages": self.grid.pages(),
+            "selection": self.grid.selection(),
+            "hover": self.grid.hover(),
+            "layout": self.grid.layout,
+            "tiles": frame.tiles,
+        })
+    }
+
+    fn channels_json(&self) -> Value {
+        json!(
+            self.grid
+                .channels
+                .iter()
+                .map(|c| json!({
+                    "id": c.id, "kind": c.kind, "title": c.title, "app_id": c.app_id, "pinned": c.pinned,
+                    "page": c.page, "slot": c.slot, "preview": c.preview,
+                    "windows": c.windows.iter().map(|w| w.0).collect::<Vec<_>>(),
+                    "overlays": c.overlays.iter().map(|w| w.0).collect::<Vec<_>>(),
+                    "focused": self.grid.focused_channel() == Some(c.id.as_str()),
+                }))
+                .collect::<Vec<_>>()
+        )
+    }
+
+    fn windows_json(&self) -> Value {
+        json!(
+            self.windows
+                .iter()
+                .map(|(id, e)| {
+                    let g = e.window.geometry();
+                    json!({
+                        "id": id.0, "app_id": e.info.app_id, "title": e.info.title, "channel": e.channel,
+                        "presentation": e.presentation, "assigned": e.assigned,
+                        "geometry": {"x": g.loc.x, "y": g.loc.y, "w": g.size.w, "h": g.size.h},
+                    })
+                })
+                .collect::<Vec<_>>()
+        )
+    }
+
+    /// Methods the compositor implements.
+    pub fn call_local(&mut self, method: &str, p: &Value, reply: Option<Id>) -> Local {
+        let now = self.now();
+        let r: Result<Value, RpcError> = match method {
+            "grid.home" => {
+                self.go_home();
+                Ok(self.state_json())
+            }
+            "grid.page" => {
+                #[derive(Deserialize, Default)]
+                #[serde(default)]
+                struct P {
+                    delta: Option<i32>,
+                    index: Option<u32>,
+                }
+                match params::<P>(p) {
+                    Ok(P { index: Some(i), .. }) => {
+                        self.grid.set_page(i, now);
+                        Ok(json!({"page": self.grid.page()}))
+                    }
+                    Ok(P { delta, .. }) => {
+                        self.grid.flip(delta.unwrap_or(1), now);
+                        self.ipc.emit("grid.page", json!({"page": self.grid.page()}));
+                        Ok(json!({"page": self.grid.page()}))
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+            "grid.select" => {
+                #[derive(Deserialize)]
+                struct P {
+                    direction: Dir,
+                }
+                serde_json::from_value::<P>(p.clone())
+                    .map_err(RpcError::invalid_params)
+                    .map(|p| json!({"selection": self.grid.navigate(p.direction, now)}))
+            }
+            "grid.activate" => {
+                let a = self.grid.activate_selection(now);
+                let out = json!({"action": a});
+                self.perform(a);
+                Ok(out)
+            }
+            "grid.state" => Ok(self.state_json()),
+            "channel.list" => Ok(self.channels_json()),
+            "channel.open" => {
+                #[derive(Deserialize, Default)]
+                #[serde(default)]
+                struct P {
+                    channel: Option<String>,
+                    page: Option<u32>,
+                    slot: Option<u32>,
+                }
+                match params::<P>(p) {
+                    Ok(P { channel: Some(c), .. }) => self
+                        .open_channel(&c)
+                        .map(|()| json!({"channel": c}))
+                        .map_err(|e| RpcError::new(code::NOT_FOUND, e)),
+                    Ok(P { page, slot: Some(s), .. }) => {
+                        let page = page.unwrap_or(self.grid.page());
+                        match self.grid.channels.at(page, s).map(|c| c.id.clone()) {
+                            Some(c) => self
+                                .open_channel(&c)
+                                .map(|()| json!({"channel": c}))
+                                .map_err(|e| RpcError::new(code::NOT_FOUND, e)),
+                            None => Err(RpcError::new(code::NOT_FOUND, format!("page {page} slot {s} is empty"))),
+                        }
+                    }
+                    Ok(_) => Err(RpcError::invalid_params("give \"channel\" or \"slot\"")),
+                    Err(e) => Err(e),
+                }
+            }
+            "channel.close" => {
+                self.close_channel();
+                Ok(json!(true))
+            }
+            "channel.move" => {
+                #[derive(Deserialize)]
+                struct P {
+                    channel: String,
+                    page: u32,
+                    slot: u32,
+                }
+                match serde_json::from_value::<P>(p.clone()) {
+                    Ok(P { channel, page, slot }) => {
+                        self.dirty = true;
+                        self.grid
+                            .channels
+                            .move_channel(&channel, page, slot)
+                            .map(|()| json!(true))
+                            .map_err(|e| RpcError::new(code::NOT_FOUND, e))
+                    }
+                    Err(e) => Err(RpcError::invalid_params(e)),
+                }
+            }
+            "window.list" => Ok(self.windows_json()),
+            "window.close" => {
+                #[derive(Deserialize, Default)]
+                #[serde(default)]
+                struct P {
+                    id: Option<u64>,
+                }
+                match params::<P>(p) {
+                    Ok(P { id }) => {
+                        let target = id.map(WindowId).or_else(|| {
+                            let View::Focus(c) = self.grid.view() else { return None };
+                            let ch = self.grid.channels.get(c)?;
+                            ch.overlays.last().or(ch.windows.last()).copied()
+                        });
+                        match target.and_then(|t| self.windows.get(&t)) {
+                            Some(e) => {
+                                if let Some(t) = e.window.toplevel() {
+                                    t.send_close();
+                                }
+                                Ok(json!(true))
+                            }
+                            None => Err(RpcError::new(code::NOT_FOUND, "no such window (and no focused window)")),
+                        }
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+            "window.focus" => {
+                #[derive(Deserialize)]
+                struct P {
+                    id: u64,
+                }
+                match serde_json::from_value::<P>(p.clone()) {
+                    Ok(P { id }) => match self.windows.get(&WindowId(id)).and_then(|e| e.channel.clone()) {
+                        Some(ch) => {
+                            self.grid.channels.raise(WindowId(id));
+                            self.open_channel(&ch).map(|()| json!(true)).map_err(|e| RpcError::new(code::NOT_FOUND, e))
+                        }
+                        None => Err(RpcError::new(code::NOT_FOUND, format!("no window {id}"))),
+                    },
+                    Err(e) => Err(RpcError::invalid_params(e)),
+                }
+            }
+            "compositor.state" => Ok(json!({
+                "backend": self.backend.name(),
+                "wayland_display": self.socket_name.to_string_lossy(),
+                "xwayland_display": self.xwayland_display.map(|n| format!(":{n}")),
+                "output": {"width": self.grid.layout.output.w, "height": self.grid.layout.output.h},
+                "windows": self.windows.len(),
+                "channels": self.grid.channels.iter().count(),
+                "ipc": self.ipc.connected(),
+            })),
+            "compositor.pointer" | "compositor.click" => {
+                #[derive(Deserialize, Default)]
+                #[serde(default)]
+                struct P {
+                    x: Option<f64>,
+                    y: Option<f64>,
+                    button: Option<u32>,
+                }
+                match params::<P>(p) {
+                    Ok(P { x, y, button }) => {
+                        let t = self.now() as u32;
+                        if let (Some(x), Some(y)) = (x, y) {
+                            self.pointer_motion_to((x, y).into(), t);
+                        }
+                        if method == "compositor.click" {
+                            let b = button.unwrap_or(crate::input::BTN_LEFT);
+                            self.pointer_button(b, smithay::backend::input::ButtonState::Pressed, t);
+                            self.pointer_button(b, smithay::backend::input::ButtonState::Released, t);
+                        }
+                        Ok(
+                            json!({"x": self.pointer_location.x, "y": self.pointer_location.y, "hover": self.grid.hover()}),
+                        )
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+            "compositor.key" => {
+                // Synthetic key presses (evdev codes) for testing and automation:
+                // all codes are pressed in order, then released in reverse.
+                #[derive(Deserialize, Default)]
+                #[serde(default)]
+                struct P {
+                    codes: Vec<u32>,
+                }
+                match params::<P>(p) {
+                    Ok(P { codes }) if !codes.is_empty() => {
+                        let t = self.now() as u32;
+                        for c in &codes {
+                            self.key((c + 8).into(), smithay::backend::input::KeyState::Pressed, t);
+                        }
+                        for c in codes.iter().rev() {
+                            self.key((c + 8).into(), smithay::backend::input::KeyState::Released, t);
+                        }
+                        Ok(
+                            json!({"view": self.grid.view(), "selection": self.grid.selection(), "mode": self.cfg.general.mode}),
+                        )
+                    }
+                    Ok(_) => Err(RpcError::invalid_params("codes must list evdev key codes")),
+                    Err(e) => Err(e),
+                }
+            }
+            "compositor.screenshot" => {
+                #[derive(Deserialize)]
+                struct P {
+                    path: PathBuf,
+                }
+                match serde_json::from_value::<P>(p.clone()) {
+                    Ok(P { path }) => match self.backend.request_screenshot(path, reply) {
+                        Ok(()) => {
+                            self.dirty = true;
+                            return Local::Deferred;
+                        }
+                        Err(e) => Err(RpcError::new(code::INTERNAL_ERROR, e)),
+                    },
+                    Err(e) => Err(RpcError::invalid_params(e)),
+                }
+            }
+            "session.exit" => {
+                tracing::info!("session.exit requested");
+                self.loop_signal.stop();
+                Ok(json!(true))
+            }
+            "process.spawn" => {
+                // Handled here when it comes from a hotkey so children get
+                // WAYLAND_DISPLAY/DISPLAY of this session.
+                #[derive(Deserialize, Default)]
+                #[serde(default)]
+                struct P {
+                    cmd: Vec<String>,
+                    terminal: bool,
+                }
+                match params::<P>(p) {
+                    Ok(P { cmd, terminal }) => {
+                        let mut argv = if terminal { self.cfg.session.terminal.clone() } else { Vec::new() };
+                        argv.extend(cmd);
+                        self.spawn(&argv)
+                            .map(|pid| json!({"pid": pid}))
+                            .map_err(|e| RpcError::new(code::IO_ERROR, e.to_string()))
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+            _ => return Local::NotLocal,
+        };
+        self.dirty = true;
+        Local::Done(r)
+    }
+}

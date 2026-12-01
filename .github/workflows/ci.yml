@@ -12,6 +12,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: System libraries and a test Wayland client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libudev-dev libinput-dev libseat-dev libgbm-dev \
+            libdrm-dev libxkbcommon-dev libwayland-dev libpixman-1-dev weston
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy

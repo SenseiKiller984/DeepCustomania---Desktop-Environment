@@ -1,0 +1,675 @@
+//! Compositor state: Wayland globals, windows, the channel grid and focus.
+
+use crate::backend::Backend;
+use crate::hotkeys::Hotkeys;
+use crate::ipc::Ipc;
+use crate::render::Painter;
+use neontv_config::Config;
+use neontv_config::schema::{Decorations, Presentation};
+use neontv_grid::{GridState, Rect, View, WindowId, WindowInfo};
+use smithay::desktop::{PopupManager, Window, WindowSurfaceType, layer_map_for_output};
+use smithay::input::keyboard::{Keycode, XkbConfig};
+use smithay::input::pointer::CursorImageStatus;
+use smithay::input::{Seat, SeatState};
+use smithay::output::Output;
+use smithay::reexports::calloop::{LoopHandle, LoopSignal};
+use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as DecoMode;
+use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
+use smithay::reexports::wayland_server::DisplayHandle;
+use smithay::reexports::wayland_server::backend::{ClientData, ClientId, DisconnectReason};
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::utils::{Logical, Point, SERIAL_COUNTER, Size};
+use smithay::wayland::compositor::{CompositorClientState, CompositorState};
+use smithay::wayland::dmabuf::{DmabufGlobal, DmabufState};
+use smithay::wayland::output::OutputManagerState;
+use smithay::wayland::selection::data_device::DataDeviceState;
+use smithay::wayland::selection::primary_selection::PrimarySelectionState;
+use smithay::wayland::shell::wlr_layer::{KeyboardInteractivity, Layer as WlrLayer, WlrLayerShellState};
+use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
+use smithay::wayland::shell::xdg::{ToplevelSurface, XdgShellState};
+use smithay::wayland::shm::ShmState;
+use smithay::wayland::viewporter::ViewporterState;
+use std::collections::{BTreeMap, HashSet};
+use std::ffi::OsString;
+use std::time::Instant;
+
+/// Per-client data.
+#[derive(Debug, Default)]
+pub struct ClientState {
+    pub compositor_state: CompositorClientState,
+}
+
+impl ClientData for ClientState {
+    fn initialized(&self, _client_id: ClientId) {}
+    fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}
+}
+
+/// A toplevel window and where it lives.
+#[derive(Debug)]
+pub struct WindowEntry {
+    pub window: Window,
+    pub info: WindowInfo,
+    pub channel: Option<String>,
+    pub presentation: Presentation,
+    /// Routed to a channel (happens at the first commit, once app_id is known).
+    pub assigned: bool,
+    /// Last frame callback, in compositor milliseconds.
+    pub last_frame_ms: f64,
+}
+
+/// A window as it is drawn this frame.
+#[derive(Clone, Debug)]
+pub struct Placed {
+    pub id: WindowId,
+    /// Visible rectangle (window geometry) in logical output coordinates.
+    pub rect: Rect,
+    /// Content scale (1 = native size).
+    pub scale: f64,
+    pub alpha: f32,
+    /// Receives input.
+    pub live: bool,
+    /// Clip rectangle for previews.
+    pub clip: Option<Rect>,
+}
+
+// Several protocol states are only held to keep their globals alive.
+#[allow(dead_code)]
+pub struct Neon {
+    pub start: Instant,
+    pub display_handle: DisplayHandle,
+    pub loop_handle: LoopHandle<'static, Neon>,
+    pub loop_signal: LoopSignal,
+    pub socket_name: OsString,
+
+    pub compositor_state: CompositorState,
+    pub xdg_shell_state: XdgShellState,
+    pub xdg_decoration_state: XdgDecorationState,
+    pub layer_shell_state: WlrLayerShellState,
+    pub shm_state: ShmState,
+    pub output_manager_state: OutputManagerState,
+    pub seat_state: SeatState<Neon>,
+    pub data_device_state: DataDeviceState,
+    pub primary_selection_state: PrimarySelectionState,
+    pub viewporter_state: ViewporterState,
+    pub dmabuf_state: DmabufState,
+    pub dmabuf_global: Option<DmabufGlobal>,
+    pub popups: PopupManager,
+    pub seat: Seat<Neon>,
+
+    pub output: Option<Output>,
+    pub backend: Backend,
+
+    pub cfg: Config,
+    pub cfg_value: serde_json::Value,
+    pub grid: GridState,
+    pub windows: BTreeMap<WindowId, WindowEntry>,
+    next_window: u64,
+    pub pointer_location: Point<f64, Logical>,
+    pub cursor_status: CursorImageStatus,
+    pub hotkeys: Hotkeys,
+    pub suppressed_keys: HashSet<Keycode>,
+    pub painter: Painter,
+    pub ipc: Ipc,
+    pub xwayland_display: Option<u32>,
+    /// Something changed; the backend should render.
+    pub dirty: bool,
+    /// Wall-clock frame timing for `compositor.frame` events.
+    pub frame_stats: crate::render::FrameStats,
+}
+
+impl std::fmt::Debug for Neon {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Neon")
+            .field("socket", &self.socket_name)
+            .field("windows", &self.windows.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Neon {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        display_handle: DisplayHandle,
+        loop_handle: LoopHandle<'static, Neon>,
+        loop_signal: LoopSignal,
+        socket_name: OsString,
+        cfg: Config,
+        backend: Backend,
+        ipc: Ipc,
+    ) -> Self {
+        let dh = &display_handle;
+        let compositor_state = CompositorState::new::<Self>(dh);
+        let xdg_shell_state = XdgShellState::new::<Self>(dh);
+        let xdg_decoration_state = XdgDecorationState::new::<Self>(dh);
+        let layer_shell_state = WlrLayerShellState::new::<Self>(dh);
+        let shm_state = ShmState::new::<Self>(dh, vec![]);
+        let output_manager_state = OutputManagerState::new_with_xdg_output::<Self>(dh);
+        let mut seat_state = SeatState::new();
+        let data_device_state = DataDeviceState::new::<Self>(dh);
+        let primary_selection_state = PrimarySelectionState::new::<Self>(dh);
+        let viewporter_state = ViewporterState::new::<Self>(dh);
+        let mut seat: Seat<Self> = seat_state.new_wl_seat(dh, "seat0");
+        let kb = &cfg.input.keyboard;
+        let xkb = XkbConfig {
+            rules: &kb.rules,
+            model: &kb.model,
+            layout: &kb.layout,
+            variant: &kb.variant,
+            options: Some(kb.options.clone()),
+        };
+        if seat.add_keyboard(xkb, kb.repeat_delay as i32, kb.repeat_rate as i32).is_err() {
+            tracing::warn!("invalid keyboard layout {:?}, falling back to us", kb.layout);
+            seat.add_keyboard(XkbConfig::default(), kb.repeat_delay as i32, kb.repeat_rate as i32)
+                .expect("default keymap");
+        }
+        seat.add_pointer();
+        let (hotkeys, errors) = Hotkeys::from_config(&cfg);
+        for e in errors {
+            tracing::warn!("hotkey {e}");
+        }
+        tracing::debug!("{} hotkeys", hotkeys.len());
+        let cfg_value = serde_json::to_value(&cfg).expect("config serializes");
+        let grid = GridState::new(&cfg, 1920.0, 1080.0);
+        Self {
+            start: Instant::now(),
+            display_handle,
+            loop_handle,
+            loop_signal,
+            socket_name,
+            compositor_state,
+            xdg_shell_state,
+            xdg_decoration_state,
+            layer_shell_state,
+            shm_state,
+            output_manager_state,
+            seat_state,
+            data_device_state,
+            primary_selection_state,
+            viewporter_state,
+            dmabuf_state: DmabufState::new(),
+            dmabuf_global: None,
+            popups: PopupManager::default(),
+            seat,
+            output: None,
+            backend,
+            cfg,
+            cfg_value,
+            grid,
+            windows: BTreeMap::new(),
+            next_window: 1,
+            pointer_location: (0.0, 0.0).into(),
+            cursor_status: CursorImageStatus::default_named(),
+            hotkeys,
+            suppressed_keys: HashSet::new(),
+            painter: Painter::default(),
+            ipc,
+            xwayland_display: None,
+            dirty: true,
+            frame_stats: Default::default(),
+        }
+    }
+
+    /// Milliseconds since start-up (the animation clock).
+    pub fn now(&self) -> f64 {
+        self.start.elapsed().as_secs_f64() * 1000.0
+    }
+
+    /// Set the output the grid is laid out on.
+    pub fn set_output(&mut self, output: Output, size: Size<i32, Logical>) {
+        self.grid.resize(&self.cfg, f64::from(size.w), f64::from(size.h));
+        for e in self.windows.values() {
+            use smithay::desktop::space::SpaceElement;
+            e.window.output_enter(&output, e.window.geometry());
+        }
+        self.output = Some(output);
+        self.configure_all();
+        self.dirty = true;
+    }
+
+    pub fn output_size(&self) -> Size<i32, Logical> {
+        let l = &self.grid.layout.output;
+        (l.w as i32, l.h as i32).into()
+    }
+
+    // ───────────────────────────── windows ─────────────────────────────
+
+    pub fn window_id_for_surface(&self, surface: &WlSurface) -> Option<WindowId> {
+        self.windows
+            .iter()
+            .find(|(_, e)| e.window.toplevel().is_some_and(|t| t.wl_surface() == surface))
+            .map(|(id, _)| *id)
+    }
+
+    pub fn new_toplevel(&mut self, surface: ToplevelSurface) {
+        let id = WindowId(self.next_window);
+        self.next_window += 1;
+        let window = Window::new_wayland_window(surface);
+        if let Some(o) = &self.output {
+            use smithay::desktop::space::SpaceElement;
+            window.output_enter(o, window.geometry());
+        }
+        self.windows.insert(
+            id,
+            WindowEntry {
+                window,
+                info: WindowInfo::default(),
+                channel: None,
+                presentation: Presentation::Focus,
+                assigned: false,
+                last_frame_ms: 0.0,
+            },
+        );
+    }
+
+    /// Route a window once its app_id and title are known (first commit).
+    pub fn assign_window(&mut self, id: WindowId) {
+        let now = self.now();
+        let Some(entry) = self.windows.get(&id) else { return };
+        let Some(toplevel) = entry.window.toplevel().cloned() else { return };
+        let (app_id, title) = smithay::wayland::compositor::with_states(toplevel.wl_surface(), |states| {
+            states
+                .data_map
+                .get::<smithay::wayland::shell::xdg::XdgToplevelSurfaceData>()
+                .map(|d| {
+                    let d = d.lock().expect("not poisoned");
+                    (d.app_id.clone().unwrap_or_default(), d.title.clone().unwrap_or_default())
+                })
+                .unwrap_or_default()
+        });
+        let parent = toplevel.parent().and_then(|p| self.window_id_for_surface(&p));
+        let info = WindowInfo { app_id, title, parent };
+        let focused = self.grid.focused_channel().map(str::to_owned);
+        let assignment = self.grid.channels.assign(id, &info, focused.as_deref());
+        let entry = self.windows.get_mut(&id).expect("present");
+        entry.info = info.clone();
+        entry.assigned = true;
+        match assignment {
+            Some(a) => {
+                entry.channel = Some(a.channel.clone());
+                entry.presentation = a.presentation;
+                tracing::info!(window = id.0, app_id = %info.app_id, channel = %a.channel, presentation = ?a.presentation, "window routed");
+                self.ipc.emit("window.opened", serde_json::json!({"window": id.0, "app_id": info.app_id, "title": info.title, "channel": a.channel, "created_channel": a.created}));
+                // A new window of the focused channel (or of a channel that is
+                // waiting for its app to start) takes focus.
+                let opening = matches!(self.grid.view(), View::Focus(c) if *c == a.channel);
+                if opening {
+                    self.grid.channels.raise(id);
+                }
+            }
+            None => {
+                // Nowhere to put it: float over whatever is focused.
+                entry.presentation = Presentation::Overlay;
+                match focused.as_deref() {
+                    Some(f) if self.grid.channels.attach_overlay(id, f) => {
+                        self.windows.get_mut(&id).expect("present").channel = Some(f.to_owned());
+                        tracing::info!(
+                            window = id.0,
+                            channel = f,
+                            "no channel slot for this window; showing it over the focused channel"
+                        );
+                    }
+                    _ => tracing::warn!(
+                        window = id.0,
+                        "no channel slot for this window and no channel is open; free a slot or enable channels.auto_assign_windows"
+                    ),
+                }
+            }
+        }
+        self.configure_window(id);
+        let _ = now;
+        self.update_focus();
+        self.dirty = true;
+    }
+
+    pub fn remove_toplevel(&mut self, surface: &ToplevelSurface) {
+        let Some(id) = self.window_id_for_surface(surface.wl_surface()) else { return };
+        self.windows.remove(&id);
+        if let Some(r) = self.grid.channels.remove_window(id) {
+            self.ipc.emit(
+                "window.closed",
+                serde_json::json!({"window": id.0, "channel": r.channel, "channel_removed": r.channel_removed}),
+            );
+            let focused_here = self.grid.focused_channel() == Some(r.channel.as_str());
+            if focused_here && (r.channel_removed || (r.channel_empty && self.cfg.focus.return_to_grid_on_close)) {
+                let now = self.now();
+                self.grid.close(now);
+                self.ipc.emit("channel.closed", serde_json::json!({"channel": r.channel}));
+            }
+        }
+        self.update_focus();
+        self.dirty = true;
+    }
+
+    /// Size and state for a window according to its presentation.
+    pub fn configure_window(&mut self, id: WindowId) {
+        let Some(entry) = self.windows.get(&id) else { return };
+        let Some(toplevel) = entry.window.toplevel() else { return };
+        let l = &self.grid.layout;
+        let size: Option<Size<i32, Logical>> = match entry.presentation {
+            Presentation::Focus => Some((l.focus_rect.w.round() as i32, l.focus_rect.h.round() as i32).into()),
+            Presentation::Overlay if entry.info.parent.is_none() => {
+                Some((l.overlay_rect.w.round() as i32, l.overlay_rect.h.round() as i32).into())
+            }
+            _ => None,
+        };
+        let focus_like = entry.presentation == Presentation::Focus;
+        let deco = match self.cfg.windows.decorations {
+            Decorations::Client => DecoMode::ClientSide,
+            _ => DecoMode::ServerSide,
+        };
+        let bounds: Size<i32, Logical> = (l.focus_rect.w.round() as i32, l.focus_rect.h.round() as i32).into();
+        toplevel.with_pending_state(|s| {
+            s.size = size;
+            s.bounds = Some(bounds);
+            s.decoration_mode = Some(deco);
+            for st in [
+                xdg_toplevel::State::Maximized,
+                xdg_toplevel::State::TiledLeft,
+                xdg_toplevel::State::TiledRight,
+                xdg_toplevel::State::TiledTop,
+                xdg_toplevel::State::TiledBottom,
+            ] {
+                if focus_like {
+                    s.states.set(st);
+                } else {
+                    s.states.unset(st);
+                }
+            }
+        });
+        if toplevel.is_initial_configure_sent() {
+            toplevel.send_pending_configure();
+        } else {
+            toplevel.send_configure();
+        }
+    }
+
+    pub fn configure_all(&mut self) {
+        let ids: Vec<WindowId> = self.windows.iter().filter(|(_, e)| e.assigned).map(|(id, _)| *id).collect();
+        for id in ids {
+            self.configure_window(id);
+        }
+    }
+
+    // ───────────────────────────── placement and focus ─────────────────────────────
+
+    /// Fit a window of `geo` size into `target`, centred, keeping aspect.
+    fn fit(geo: Size<i32, Logical>, target: Rect) -> (Rect, f64) {
+        if geo.w <= 0 || geo.h <= 0 {
+            return (target, 1.0);
+        }
+        let s = (target.w / f64::from(geo.w)).min(target.h / f64::from(geo.h));
+        let w = f64::from(geo.w) * s;
+        let h = f64::from(geo.h) * s;
+        (Rect::new(target.x + (target.w - w) / 2.0, target.y + (target.h - h) / 2.0, w, h), s)
+    }
+
+    /// Where every visible window is drawn this frame, back to front.
+    pub fn placements(&self, frame: &neontv_grid::Frame) -> Vec<Placed> {
+        let mut out = Vec::new();
+        let previews = self.cfg.grid.live_previews && self.cfg.shell.home != neontv_config::schema::HomeSurface::Tty;
+        let frame_w = self.cfg.theme.frame.width.max(0.0);
+        if frame.grid_opacity > 0.0 && previews {
+            for t in &frame.tiles {
+                let Some(ch) = t.channel.as_ref().and_then(|c| self.grid.channels.get(c)) else { continue };
+                if ch.preview != neontv_config::schema::PreviewKind::Live {
+                    continue;
+                }
+                let Some(main) = ch.main_window() else { continue };
+                let Some(e) = self.windows.get(&main) else { continue };
+                // The channel being zoomed is drawn by the focus layer instead.
+                if frame.focus.as_ref().is_some_and(|f| f.channel == ch.id) {
+                    continue;
+                }
+                let inner = t.rect.inset(frame_w, frame_w, frame_w, frame_w);
+                let (rect, scale) = Self::fit(e.window.geometry().size, inner);
+                out.push(Placed {
+                    id: main,
+                    rect,
+                    scale,
+                    alpha: frame.grid_opacity as f32,
+                    live: false,
+                    clip: Some(inner),
+                });
+            }
+        }
+        if let Some(f) = &frame.focus
+            && let Some(ch) = self.grid.channels.get(&f.channel)
+        {
+            let open = f.progress >= 0.999 && matches!(self.grid.view(), View::Focus(_));
+            if let Some(main) = ch.main_window().and_then(|m| self.windows.get(&m).map(|e| (m, e))) {
+                let (id, e) = main;
+                let geo = e.window.geometry().size;
+                if open {
+                    let fr = self.grid.layout.focus_rect;
+                    // Native size, anchored at the focus rect (clients may
+                    // lag a resize by a frame).
+                    let rect = Rect::new(fr.x, fr.y, f64::from(geo.w), f64::from(geo.h));
+                    out.push(Placed { id, rect, scale: 1.0, alpha: 1.0, live: true, clip: Some(fr) });
+                } else {
+                    let (rect, scale) = Self::fit(geo, f.rect);
+                    out.push(Placed { id, rect, scale, alpha: 1.0, live: false, clip: Some(f.rect) });
+                }
+            }
+            if open {
+                let area = self.grid.layout.overlay_rect;
+                let focus = self.grid.layout.focus_rect;
+                for id in &ch.overlays {
+                    let Some(e) = self.windows.get(id) else { continue };
+                    let geo = e.window.geometry().size;
+                    let base = if e.info.parent.is_some() { focus } else { area };
+                    let rect = Rect::new(
+                        base.x + (base.w - f64::from(geo.w)) / 2.0,
+                        base.y + (base.h - f64::from(geo.h)) / 2.0,
+                        f64::from(geo.w),
+                        f64::from(geo.h),
+                    );
+                    out.push(Placed { id: *id, rect, scale: 1.0, alpha: 1.0, live: true, clip: None });
+                }
+            }
+        }
+        out
+    }
+
+    /// Topmost interactive surface under a point, with the surface origin.
+    pub fn surface_under(&self, pos: Point<f64, Logical>) -> Option<(WlSurface, Point<f64, Logical>)> {
+        let output = self.output.as_ref()?;
+        let map = layer_map_for_output(output);
+        for layer in [WlrLayer::Overlay, WlrLayer::Top] {
+            if let Some(l) = map.layer_under(layer, pos) {
+                let geo = map.layer_geometry(l).unwrap_or_default();
+                if let Some((s, p)) = l.surface_under(pos - geo.loc.to_f64(), WindowSurfaceType::ALL) {
+                    return Some((s, (p + geo.loc).to_f64()));
+                }
+            }
+        }
+        let frame = self.grid.frame(self.now());
+        for p in self.placements(&frame).iter().rev().filter(|p| p.live) {
+            let Some(e) = self.windows.get(&p.id) else { continue };
+            let geo_loc = e.window.geometry().loc;
+            let origin = Point::<f64, Logical>::from((p.rect.x, p.rect.y)) - geo_loc.to_f64();
+            if let Some((s, sp)) = e.window.surface_under(pos - origin, WindowSurfaceType::ALL) {
+                return Some((s, sp.to_f64() + origin));
+            }
+        }
+        for layer in [WlrLayer::Bottom, WlrLayer::Background] {
+            if let Some(l) = map.layer_under(layer, pos) {
+                let geo = map.layer_geometry(l).unwrap_or_default();
+                if let Some((s, p)) = l.surface_under(pos - geo.loc.to_f64(), WindowSurfaceType::ALL) {
+                    return Some((s, (p + geo.loc).to_f64()));
+                }
+            }
+        }
+        None
+    }
+
+    /// The window that should have keyboard focus.
+    fn wanted_focus(&self) -> Option<WlSurface> {
+        if let Some(output) = &self.output {
+            let map = layer_map_for_output(output);
+            for layer in [WlrLayer::Overlay, WlrLayer::Top] {
+                if let Some(l) = map
+                    .layers_on(layer)
+                    .find(|l| l.cached_state().keyboard_interactivity == KeyboardInteractivity::Exclusive)
+                {
+                    return Some(l.wl_surface().clone());
+                }
+            }
+        }
+        let View::Focus(ch) = self.grid.view() else { return None };
+        if self.grid.zooming(self.now()) {
+            return None;
+        }
+        let ch = self.grid.channels.get(ch)?;
+        let id = ch.overlays.last().or(ch.windows.last())?;
+        self.windows.get(id)?.window.toplevel().map(|t| t.wl_surface().clone())
+    }
+
+    /// Give keyboard focus and the activated state to the right window.
+    pub fn update_focus(&mut self) {
+        let wanted = self.wanted_focus();
+        let keyboard = self.seat.get_keyboard().expect("keyboard");
+        if keyboard.current_focus() != wanted {
+            keyboard.set_focus(self, wanted.clone(), SERIAL_COUNTER.next_serial());
+        }
+        for e in self.windows.values() {
+            let active = wanted.as_ref().is_some_and(|w| e.window.toplevel().is_some_and(|t| t.wl_surface() == w));
+            if e.window.set_activated(active)
+                && let Some(t) = e.window.toplevel()
+                && t.is_initial_configure_sent()
+            {
+                t.send_pending_configure();
+            }
+        }
+        // A pointer over a surface that is no longer live must lose focus.
+        let pos = self.pointer_location;
+        let under = self.surface_under(pos);
+        let pointer = self.seat.get_pointer().expect("pointer");
+        pointer.motion(
+            self,
+            under,
+            &smithay::input::pointer::MotionEvent {
+                location: pos,
+                serial: SERIAL_COUNTER.next_serial(),
+                time: self.now() as u32,
+            },
+        );
+        pointer.frame(self);
+    }
+
+    // ───────────────────────────── channel actions ─────────────────────────────
+
+    /// Open a channel: focus it, starting its program first if needed.
+    pub fn open_channel(&mut self, id: &str) -> Result<(), String> {
+        let ch = self.grid.channels.get(id).ok_or_else(|| format!("no channel {id:?}"))?.clone();
+        if ch.windows.is_empty()
+            && !ch.exec.is_empty()
+            && let Err(e) = self.spawn(&ch.exec)
+        {
+            tracing::warn!("cannot start {:?} for channel {id}: {e}", ch.exec);
+        }
+        let now = self.now();
+        self.grid.open(id, now);
+        // Focus windows get the focus-mode size.
+        for w in ch.windows {
+            self.configure_window(w);
+        }
+        self.ipc.emit("channel.opened", serde_json::json!({"channel": id}));
+        self.update_focus();
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub fn close_channel(&mut self) {
+        let now = self.now();
+        if let Some(c) = self.grid.focused_channel().map(str::to_owned) {
+            self.grid.close(now);
+            self.ipc.emit("channel.closed", serde_json::json!({"channel": c}));
+        }
+        self.update_focus();
+        self.dirty = true;
+    }
+
+    /// The "home" action: back to the grid, or the Store in store mode.
+    pub fn go_home(&mut self) {
+        match self.cfg.shell.home {
+            neontv_config::schema::HomeSurface::Store => {
+                let store = self
+                    .grid
+                    .channels
+                    .iter()
+                    .find(|c| c.kind == neontv_config::schema::ChannelKind::Store)
+                    .map(|c| c.id.clone());
+                match store {
+                    Some(s) => {
+                        let _ = self.open_channel(&s);
+                    }
+                    None => self.close_channel(),
+                }
+            }
+            _ => self.close_channel(),
+        }
+    }
+
+    /// Start xwayland-satellite on a free X display, if enabled and installed.
+    pub fn start_xwayland(&mut self) {
+        if self.cfg.session.xwayland == neontv_config::schema::XwaylandMode::Off {
+            return;
+        }
+        let command = self.cfg.session.xwayland_command.clone();
+        let Some((prog, args)) = command.split_first() else { return };
+        let found = if prog.contains('/') {
+            std::path::Path::new(prog).is_file()
+        } else {
+            std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(prog).is_file()))
+        };
+        if !found {
+            tracing::info!("{prog} not found; X11 applications are unavailable");
+            return;
+        }
+        let Some(n) = (0..64).find(|n| {
+            !std::path::Path::new(&format!("/tmp/.X11-unix/X{n}")).exists()
+                && !std::path::Path::new(&format!("/tmp/.X{n}-lock")).exists()
+        }) else {
+            tracing::warn!("no free X display");
+            return;
+        };
+        let mut argv = vec![prog.clone()];
+        argv.extend(args.iter().cloned());
+        argv.push(format!(":{n}"));
+        match self.spawn(&argv) {
+            Ok(_) => {
+                self.xwayland_display = Some(n);
+                tracing::info!("X11 applications use DISPLAY=:{n}");
+            }
+            Err(e) => tracing::warn!("cannot start {prog}: {e}"),
+        }
+    }
+
+    /// Start a program in the session with the right environment.
+    pub fn spawn(&mut self, argv: &[String]) -> std::io::Result<u32> {
+        use std::os::unix::process::CommandExt;
+        let (prog, args) =
+            argv.split_first().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "empty command"))?;
+        let mut cmd = std::process::Command::new(prog);
+        cmd.args(args)
+            .envs(&self.cfg.session.env)
+            .env("WAYLAND_DISPLAY", &self.socket_name)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .process_group(0);
+        if let Some(n) = self.xwayland_display {
+            cmd.env("DISPLAY", format!(":{n}"));
+        }
+        if let Some(path) = self.ipc.socket_path() {
+            cmd.env("NEONTV_SOCKET", path);
+        }
+        let mut child = cmd.spawn()?;
+        let pid = child.id();
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        tracing::info!(pid, ?argv, "spawned");
+        Ok(pid)
+    }
+}
