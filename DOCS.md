@@ -572,7 +572,7 @@ Pointer appearance and gamepad pointer control.
 | `cursor.gamepad.acceleration` | float | `2.0` | Response curve exponent (1 = linear). |
 | `cursor.gamepad.deadzone` | float | `0.15` | Ignored stick deflection (0–0.9). |
 | `cursor.gamepad.scroll_stick` | enum | `"right"` | Stick that scrolls. Values: `left`, `right`. |
-| `cursor.gamepad.buttons` | map of string | *(see `config get --layer defaults`)* | Button → action. Actions: `click`, `secondary_click`, `middle_click`, `back`, `home`, `page_prev`, `page_next`, `mode_cycle`, or `call:<ipc.method>`. |
+| `cursor.gamepad.buttons` | map of string | *(see `config get --layer defaults`)* | Button → action. Buttons: `south`, `east`, `west`, `north`, `start`, `select`, `mode`, `left_bumper`, `right_bumper`, `left_trigger`, `right_trigger`, `left_thumb`, `right_thumb`, `dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`. Actions: `click`, `secondary_click`, `middle_click`, `back`, `home`, `page_prev`, `page_next`, `up`, `down`, `left`, `right`, `activate`, `mode_cycle`, or `call:<ipc.method>`. |
 
 #### `[input]`
 
@@ -629,7 +629,7 @@ Sound effects and background music.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `audio.output_device` | string | `"default"` | Sink used for shell sounds: `default` or a PipeWire/PulseAudio sink name. |
+| `audio.output_device` | string | `"default"` | Output device for shell sounds: `default` or part of an ALSA device name (PipeWire and PulseAudio sinks appear through their ALSA plugins). |
 | **`audio.sfx`** | table | | Sound effects. |
 | `audio.sfx.enabled` | boolean | `true` | Play interface sound effects. |
 | `audio.sfx.volume` | float | `0.7` | Effects volume (0–1). |
@@ -642,6 +642,12 @@ Sound effects and background music.
 | `audio.bgm.tracks` | map of string | `{}` | Per-scene track overrides: `grid`, `store`, `settings`, `files` → audio file. Unset scenes use the theme's. |
 | `audio.bgm.fade_ms` | integer | `800` | Cross-fade time between tracks in milliseconds. |
 | `audio.bgm.duck_in_channels` | boolean | `true` | Fade the music out while a channel is in focus mode. |
+| **`audio.visualizer`** | table | | Audio Visualizer capture. |
+| `audio.visualizer.enabled` | boolean | `true` | Capture what the system is playing for the Audio Visualizer channel. |
+| `audio.visualizer.command` | array of string | *(see `config get --layer defaults`)* | Capture command writing signed 16-bit little-endian mono PCM to stdout; `{rate}` is replaced by `rate`. |
+| `audio.visualizer.rate` | integer | `22050` | Capture sample rate in Hz. |
+| `audio.visualizer.bands` | integer | `24` | Number of spectrum bands. |
+| `audio.visualizer.fps` | integer | `20` | Spectrum updates per second. |
 
 #### `[fonts]`
 
@@ -815,7 +821,7 @@ Session start-up, environment and idle behaviour.
 | `session.xwayland` | enum | `"auto"` | X11 application support through xwayland-satellite (sets `DISPLAY` for programs the compositor starts). Values: `auto` (Start `xwayland-satellite` when it is installed), `off` (Never run X11 applications). |
 | `session.xwayland_command` | array of string | `["xwayland-satellite"]` | Command that provides Xwayland; the display (`:N`) is appended. |
 | `session.terminal` | array of string | `["foot"]` | Terminal command used by `process.spawn {"terminal": true}`. |
-| `session.autostart` | array of table | `[]` | Programs started with the session. |
+| `session.autostart` | array of table | *(see `config get --layer defaults`)* | Programs started with the session (by the compositor). The default starts the sound service. |
 | **`session.autostart[]`** | table | | A program started with the session. |
 | `session.autostart[].name` | string | `""` | Display name. |
 | `session.autostart[].cmd` | array of string | `[]` | Command line. |

@@ -1,0 +1,37 @@
+[package]
+name = "neontv-sound"
+description = "NeonTV sound service: interface sound effects, background music and the audio visualizer feed"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lib]
+name = "neontv_sound"
+path = "src/lib.rs"
+
+[[bin]]
+name = "neontv-sound"
+path = "src/main.rs"
+
+[dependencies]
+neontv-ipc.workspace = true
+neontv-config.workspace = true
+neontv-assets.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+rodio = { version = "0.23", default-features = false, features = ["playback", "wav", "vorbis", "flac", "mp3"] }
+
+[dev-dependencies]
+neontv-daemon.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

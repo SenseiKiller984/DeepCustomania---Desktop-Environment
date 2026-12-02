@@ -16,7 +16,7 @@ use smithay::utils::{Logical, Point, SERIAL_COUNTER};
 pub const BTN_LEFT: u32 = 0x110;
 
 /// What a key press turned into.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum KeyAction {
     None,
     Binding(Box<Binding>),
@@ -63,7 +63,25 @@ impl Neon {
         let pointer = self.seat.get_pointer().expect("pointer");
         pointer.motion(self, under, &MotionEvent { location: pos, serial: SERIAL_COUNTER.next_serial(), time });
         pointer.frame(self);
+        self.announce_hover();
         self.dirty = true;
+    }
+
+    /// Emit `grid.hover` when the pointer or selection moves onto a new
+    /// target (the sound service plays its cue).
+    pub fn announce_hover(&mut self) {
+        let target = self.grid.hover().or(self.grid.selection());
+        if target == self.hover_announced {
+            return;
+        }
+        self.hover_announced = target;
+        if let Some(t) = target {
+            let channel = match t {
+                neontv_grid::Target::Tile { page, slot } => self.grid.channels.at(page, slot).map(|c| c.id.clone()),
+                _ => None,
+            };
+            self.ipc.emit("grid.hover", serde_json::json!({"target": t, "channel": channel}));
+        }
     }
 
     pub fn pointer_button(&mut self, button: u32, state: ButtonState, time: u32) {
@@ -225,13 +243,14 @@ impl Neon {
         }
     }
 
-    fn run_key_action(&mut self, a: KeyAction) {
+    pub(crate) fn run_key_action(&mut self, a: KeyAction) {
         let now = self.now();
         match a {
             KeyAction::None => {}
             KeyAction::Binding(b) => self.invoke(&b.call, b.params.clone().unwrap_or(serde_json::Value::Null)),
             KeyAction::Nav(d) => {
                 self.grid.navigate(d, now);
+                self.announce_hover();
             }
             KeyAction::Activate => {
                 let action = self.grid.activate_selection(now);

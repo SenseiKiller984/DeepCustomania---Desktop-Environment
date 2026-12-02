@@ -408,6 +408,15 @@ impl AssetEngine {
         self.cached(key, |_| draw::bar(w as f32, h as f32, frac, fill, track))
     }
 
+    /// Spectrum bars (see [`draw::spectrum`]); values are quantised so
+    /// repeated frames share rasters.
+    pub fn spectrum(&mut self, values: &[f32], w: u32, h: u32, low: Color, high: Color) -> Option<Raster> {
+        let q: Vec<u8> = values.iter().map(|v| (v.clamp(0.0, 1.0) * 63.0).round() as u8).collect();
+        let key = hash_of(("spectrum", self.generation, &q, w, h, low.to_hex(), high.to_hex()));
+        let values: Vec<f32> = q.iter().map(|v| f32::from(*v) / 63.0).collect();
+        self.cached(key, |_| draw::spectrum(&values, w as f32, h as f32, low, high))
+    }
+
     /// An image file (SVG or raster) at `w`×`h`. Relative paths resolve in
     /// the active theme pack; `~` and `$VARS` are expanded.
     pub fn image(&mut self, path: &str, w: u32, h: u32, fit: Fit) -> Option<Raster> {
@@ -494,24 +503,6 @@ impl AssetEngine {
         let hs = (c.hotspot.first().copied().unwrap_or(0.0) * s, c.hotspot.get(1).copied().unwrap_or(0.0) * s);
         Some((r, hs))
     }
-
-    /// Sound file for a cue (`audio.sfx.cues` beats the theme).
-    pub fn sound(&self, cue: &str, overrides: &std::collections::BTreeMap<String, String>) -> Option<PathBuf> {
-        if let Some(p) = overrides.get(cue) {
-            let p = neontv_config::xdg::expand(p);
-            return p.is_file().then_some(p);
-        }
-        self.theme.file(self.theme.manifest.sounds.get(cue)?)
-    }
-
-    /// Music file for a scene (`audio.bgm.tracks` beats the theme).
-    pub fn music(&self, scene: &str, overrides: &std::collections::BTreeMap<String, String>) -> Option<PathBuf> {
-        if let Some(p) = overrides.get(scene) {
-            let p = neontv_config::xdg::expand(p);
-            return p.is_file().then_some(p);
-        }
-        self.theme.file(self.theme.manifest.music.get(scene)?)
-    }
 }
 
 #[cfg(test)]
@@ -540,8 +531,6 @@ mod tests {
         assert_eq!((bg.width(), bg.height()), (320, 180));
         assert!(e.particles().is_some());
         assert!(e.cursor(32).is_some());
-        assert!(e.sound("tile_hover", &Default::default()).unwrap().is_file());
-        assert!(e.sound("nope", &Default::default()).is_none());
 
         // Palette overrides invalidate the cache and change rasters.
         let g = e.generation();

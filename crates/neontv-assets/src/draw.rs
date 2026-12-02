@@ -231,6 +231,29 @@ pub fn bar(w: f32, h: f32, frac: f32, fill: Color, track: Color) -> Option<Pixma
     Some(pm)
 }
 
+/// Spectrum bars: one rounded vertical bar per value (0–1), bottom
+/// aligned, coloured from `low` (quiet) to `high` (loud).
+pub fn spectrum(values: &[f32], w: f32, h: f32, low: Color, high: Color) -> Option<Pixmap> {
+    let mut pm = Pixmap::new(w.ceil().max(1.0) as u32, h.ceil().max(1.0) as u32)?;
+    let n = values.len();
+    if n == 0 {
+        return Some(pm);
+    }
+    let slot = w / n as f32;
+    let bw = (slot * 0.7).max(1.0);
+    for (i, v) in values.iter().enumerate() {
+        let v = v.clamp(0.0, 1.0);
+        let bh = (v * h).max((h * 0.03).clamp(2.0, bw));
+        let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * v).round() as u8;
+        let c = Color::rgba(mix(low.r, high.r), mix(low.g, high.g), mix(low.b, high.b), mix(low.a, high.a));
+        let x = i as f32 * slot + (slot - bw) / 2.0;
+        if let Some(r) = rounded_rect(x, h - bh, bw, bh, (bw / 2.0).min(bh / 2.0)) {
+            pm.fill_path(&r, &paint(c), FillRule::Winding, Transform::identity(), None);
+        }
+    }
+    Some(pm)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

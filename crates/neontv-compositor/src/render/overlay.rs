@@ -429,3 +429,33 @@ where
     c.text("dash/title", "System Monitor", &c.cfg.fonts.title, "title", pal.text, x - tw / 2.0, y, alpha);
     true
 }
+
+/// Audio Visualizer: spectrum bars in a container laid out at rest as
+/// `base` and drawn as `drawn`, leaving `margin` (fractions of the height and
+/// width) free around them.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn spectrum<R>(
+    sc: &mut Scene<'_, R>,
+    assets: &mut AssetEngine,
+    pal: &Palette,
+    bands: &[f32],
+    key: &str,
+    base: Rect,
+    drawn: Rect,
+    margin: (f64, f64),
+    alpha: f64,
+) where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Clone + Send + 'static,
+{
+    if bands.is_empty() {
+        return;
+    }
+    let (my, mx) = (base.h * margin.0, base.w * margin.1);
+    let area = base.inset(my, mx, my, mx);
+    let map = Map { base, drawn };
+    let s = sc.scale;
+    if let Some(r) = assets.spectrum(bands, px(area.w, s), px(area.h, s), pal.accent_alt, pal.accent) {
+        sc.image(key, &r, map.rect(area), alpha);
+    }
+}

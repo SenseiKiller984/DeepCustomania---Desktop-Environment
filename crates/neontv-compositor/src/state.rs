@@ -119,6 +119,16 @@ pub struct Neon {
     pub console: crate::console::Console,
     /// System telemetry for the Monitor channel and Advanced/Expert modes.
     pub telemetry: crate::telemetry::Telemetry,
+    /// Last hover/selection target announced with `grid.hover`.
+    pub hover_announced: Option<neontv_grid::Target>,
+    /// Latest audio spectrum from `sound.spectrum` and when it arrived (ms).
+    pub spectrum: Option<(Vec<f32>, f64)>,
+    /// When the visualizer lease was last renewed (ms).
+    pub visualizer_lease_ms: f64,
+    /// Gamepad pointer state.
+    pub gamepad: crate::gamepad::Gamepad,
+    /// `session.autostart` programs.
+    pub autostart: crate::autostart::Supervisor,
     pub ipc: Ipc,
     pub xwayland_display: Option<u32>,
     /// Something changed; the backend should render.
@@ -220,6 +230,11 @@ impl Neon {
             visual: crate::render::Visual::default(),
             console: crate::console::Console::default(),
             telemetry,
+            hover_announced: None,
+            spectrum: None,
+            visualizer_lease_ms: f64::NEG_INFINITY,
+            gamepad: crate::gamepad::Gamepad::default(),
+            autostart: crate::autostart::Supervisor::default(),
             ipc,
             xwayland_display: None,
             dirty: true,
@@ -592,7 +607,7 @@ impl Neon {
         for w in ch.windows {
             self.configure_window(w);
         }
-        self.ipc.emit("channel.opened", serde_json::json!({"channel": id}));
+        self.ipc.emit("channel.opened", serde_json::json!({"channel": id, "kind": ch.kind}));
         self.update_focus();
         self.dirty = true;
         Ok(())
@@ -666,6 +681,19 @@ impl Neon {
 
     /// Start a program in the session with the right environment.
     pub fn spawn(&mut self, argv: &[String]) -> std::io::Result<u32> {
+        let mut child = self.spawn_child(argv, false)?;
+        let pid = child.id();
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        tracing::info!(pid, ?argv, "spawned");
+        Ok(pid)
+    }
+
+    /// Start a program in the session environment. `log` keeps its stderr
+    /// (for session services); otherwise output is discarded. The caller
+    /// reaps the child.
+    pub fn spawn_child(&mut self, argv: &[String], log: bool) -> std::io::Result<std::process::Child> {
         use std::os::unix::process::CommandExt;
         let (prog, args) =
             argv.split_first().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "empty command"))?;
@@ -675,7 +703,7 @@ impl Neon {
             .env("WAYLAND_DISPLAY", &self.socket_name)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
+            .stderr(if log { std::process::Stdio::inherit() } else { std::process::Stdio::null() })
             .process_group(0);
         if let Some(n) = self.xwayland_display {
             cmd.env("DISPLAY", format!(":{n}"));
@@ -683,12 +711,6 @@ impl Neon {
         if let Some(path) = self.ipc.socket_path() {
             cmd.env("NEONTV_SOCKET", path);
         }
-        let mut child = cmd.spawn()?;
-        let pid = child.id();
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
-        tracing::info!(pid, ?argv, "spawned");
-        Ok(pid)
+        cmd.spawn()
     }
 }

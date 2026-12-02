@@ -521,6 +521,8 @@ where
     };
     let layout = neon.grid.layout.clone();
     let output = neon.output.clone();
+    // A spectrum counts while the sound service keeps it coming.
+    let spectrum = neon.spectrum.as_ref().filter(|(_, at)| now - at < 1500.0).map(|(b, _)| b.clone());
     let assets = &mut neon.assets;
 
     // Texture store for this renderer; rebuilt when the renderer or the
@@ -666,19 +668,26 @@ where
                 (_, _, Some(b)) => sc.image(&format!("{key}/banner"), &b, inner, ga),
                 _ => {
                     let tile = (layout.tile_w, layout.tile_h);
-                    let graphs = ch.preview == PreviewKind::Monitor
-                        && overlay::monitor_tile(
-                            &mut sc,
-                            assets,
-                            cfg,
-                            &pal,
-                            &neon.telemetry,
-                            &key,
-                            t.rect,
-                            tile,
-                            pad,
-                            ga,
-                        );
+                    let bands = spectrum.as_ref().filter(|_| ch.preview == PreviewKind::Visualizer);
+                    if let Some(b) = bands {
+                        let at_rest = Rect::new(0.0, 0.0, tile.0, tile.1);
+                        let key = format!("{key}/spectrum");
+                        overlay::spectrum(&mut sc, assets, &pal, b, &key, at_rest, t.rect, (0.22, 0.12), ga);
+                    }
+                    let graphs = bands.is_some()
+                        || ch.preview == PreviewKind::Monitor
+                            && overlay::monitor_tile(
+                                &mut sc,
+                                assets,
+                                cfg,
+                                &pal,
+                                &neon.telemetry,
+                                &key,
+                                t.rect,
+                                tile,
+                                pad,
+                                ga,
+                            );
                     let icon = if ch.icon.is_empty() { kind_icon(ch.kind) } else { ch.icon.as_str() };
                     let r = (!graphs)
                         .then(|| {
@@ -882,17 +891,23 @@ where
                 if let Some(p) = panel_nine(assets, cfg.theme.frame.radius.max(0.0), scale, pal.surface) {
                     sc.nine("focus/bg", &p, f.rect, 1.0, true);
                 }
-                let dash = c.kind == ChannelKind::Monitor
-                    && overlay::dashboard(
-                        &mut sc,
-                        assets,
-                        cfg,
-                        &pal,
-                        &neon.telemetry,
-                        layout.focus_rect,
-                        f.rect,
-                        f.progress.clamp(0.0, 1.0),
-                    );
+                let bands = spectrum.as_ref().filter(|_| c.kind == ChannelKind::Visualizer);
+                if let Some(b) = bands {
+                    let fr = layout.focus_rect;
+                    overlay::spectrum(&mut sc, assets, &pal, b, "focus/spectrum", fr, f.rect, (0.2, 0.1), 1.0);
+                }
+                let dash = bands.is_some()
+                    || c.kind == ChannelKind::Monitor
+                        && overlay::dashboard(
+                            &mut sc,
+                            assets,
+                            cfg,
+                            &pal,
+                            &neon.telemetry,
+                            layout.focus_rect,
+                            f.rect,
+                            f.progress.clamp(0.0, 1.0),
+                        );
                 if !dash {
                     let icon = if c.icon.is_empty() { kind_icon(c.kind) } else { c.icon.as_str() };
                     let size = px((layout.focus_rect.h * 0.22).min(256.0), scale);

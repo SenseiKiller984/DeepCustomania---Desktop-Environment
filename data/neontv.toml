@@ -591,15 +591,20 @@ acceleration = 2.0
 deadzone = 0.15
 # Stick that scrolls. One of: left, right.
 scroll_stick = "right"
-# Button → action. Actions: `click`, `secondary_click`, `middle_click`, `back`, `home`,
-# `page_prev`, `page_next`, `mode_cycle`, or `call:<ipc.method>`.
+# Button → action. Buttons: `south`, `east`, `west`, `north`, `start`, `select`, `mode`,
+# `left_bumper`, `right_bumper`, `left_trigger`, `right_trigger`, `left_thumb`, `right_thumb`,
+# `dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`. Actions: `click`, `secondary_click`,
+# `middle_click`, `back`, `home`, `page_prev`, `page_next`, `up`, `down`, `left`, `right`,
+# `activate`, `mode_cycle`, or `call:<ipc.method>`.
 
 [cursor.gamepad.buttons]
 dpad_left = "page_prev"
 dpad_right = "page_next"
 east = "back"
+left_bumper = "page_prev"
 left_trigger = "page_prev"
 north = "home"
+right_bumper = "page_next"
 right_trigger = "page_next"
 select = "mode_cycle"
 south = "click"
@@ -837,7 +842,8 @@ delta = 1
 
 # Sound effects and background music.
 [audio]
-# Sink used for shell sounds: `default` or a PipeWire/PulseAudio sink name.
+# Output device for shell sounds: `default` or part of an ALSA device name (PipeWire and
+# PulseAudio sinks appear through their ALSA plugins).
 output_device = "default"
 
 # Sound effects.
@@ -869,6 +875,27 @@ duck_in_channels = true
 # the theme's.
 
 [audio.bgm.tracks]
+
+# Audio Visualizer capture.
+[audio.visualizer]
+# Capture what the system is playing for the Audio Visualizer channel.
+enabled = true
+# Capture command writing signed 16-bit little-endian mono PCM to stdout; `{rate}` is replaced by
+# `rate`.
+command = [
+    "parec",
+    "--device=@DEFAULT_MONITOR@",
+    "--format=s16le",
+    "--rate={rate}",
+    "--channels=1",
+    "--latency-msec=20",
+]
+# Capture sample rate in Hz.
+rate = 22050
+# Number of spectrum bands.
+bands = 24
+# Spectrum updates per second.
+fps = 20
 
 # Body text in menus and the store.
 [fonts.ui]
@@ -1344,8 +1371,13 @@ xwayland = "auto"
 xwayland_command = ["xwayland-satellite"]
 # Terminal command used by `process.spawn {"terminal": true}`.
 terminal = ["foot"]
-# Programs started with the session.
-autostart = []
+# Programs started with the session (by the compositor). The default starts the sound service.
+
+[[session.autostart]]
+name = "sound"
+cmd = ["neontv-sound"]
+delay_ms = 0
+restart = "on_failure"
 # Environment variables exported to everything the session starts.
 
 [session.env]

@@ -874,6 +874,8 @@ fn default_gamepad_buttons() -> BTreeMap<String, String> {
         ("select", "mode_cycle"),
         ("left_trigger", "page_prev"),
         ("right_trigger", "page_next"),
+        ("left_bumper", "page_prev"),
+        ("right_bumper", "page_next"),
         ("dpad_left", "page_prev"),
         ("dpad_right", "page_next"),
     ]
@@ -904,7 +906,7 @@ section! {
         /// Stick that scrolls.
         #[default(Stick::Right)]
         pub scroll_stick: Stick,
-        /// Button → action. Actions: `click`, `secondary_click`, `middle_click`, `back`, `home`, `page_prev`, `page_next`, `mode_cycle`, or `call:<ipc.method>`.
+        /// Button → action. Buttons: `south`, `east`, `west`, `north`, `start`, `select`, `mode`, `left_bumper`, `right_bumper`, `left_trigger`, `right_trigger`, `left_thumb`, `right_thumb`, `dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`. Actions: `click`, `secondary_click`, `middle_click`, `back`, `home`, `page_prev`, `page_next`, `up`, `down`, `left`, `right`, `activate`, `mode_cycle`, or `call:<ipc.method>`.
         #[default(default_gamepad_buttons())]
         pub buttons: BTreeMap<String, String>,
     }
@@ -1152,14 +1154,36 @@ section! {
 }
 
 section! {
+    pub struct Visualizer {
+        /// Capture what the system is playing for the Audio Visualizer channel.
+        #[default = true]
+        pub enabled: bool,
+        /// Capture command writing signed 16-bit little-endian mono PCM to stdout; `{rate}` is replaced by `rate`.
+        #[default(svec(&["parec", "--device=@DEFAULT_MONITOR@", "--format=s16le", "--rate={rate}", "--channels=1", "--latency-msec=20"]))]
+        pub command: Vec<String>,
+        /// Capture sample rate in Hz.
+        #[default = 22050]
+        pub rate: u32,
+        /// Number of spectrum bands.
+        #[default = 24]
+        pub bands: u32,
+        /// Spectrum updates per second.
+        #[default = 20]
+        pub fps: u32,
+    }
+}
+
+section! {
     pub struct Audio {
-        /// Sink used for shell sounds: `default` or a PipeWire/PulseAudio sink name.
+        /// Output device for shell sounds: `default` or part of an ALSA device name (PipeWire and PulseAudio sinks appear through their ALSA plugins).
         #[default = "default"]
         pub output_device: String,
         /// Sound effects.
         pub sfx: Sfx,
         /// Background music.
         pub bgm: Bgm,
+        /// Audio Visualizer capture.
+        pub visualizer: Visualizer,
     }
 }
 
@@ -1736,7 +1760,13 @@ section! {
         /// Terminal command used by `process.spawn {"terminal": true}`.
         #[default(svec(&["foot"]))]
         pub terminal: Vec<String>,
-        /// Programs started with the session.
+        /// Programs started with the session (by the compositor). The default starts the sound service.
+        #[default(vec![Autostart {
+            name: "sound".into(),
+            cmd: svec(&["neontv-sound"]),
+            delay_ms: 0,
+            restart: Restart::OnFailure,
+        }])]
         pub autostart: Vec<Autostart>,
         /// Environment variables exported to everything the session starts.
         pub env: BTreeMap<String, String>,

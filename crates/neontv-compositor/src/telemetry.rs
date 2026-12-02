@@ -27,6 +27,7 @@ pub struct Telemetry {
     ipc_prev: Option<(f64, u64)>,
     /// Client pid of each channel's main window at the last sample.
     pub channel_pids: BTreeMap<String, u32>,
+    last_sample_ms: f64,
 }
 
 impl Telemetry {
@@ -40,6 +41,7 @@ impl Telemetry {
             ipc_rate: None,
             ipc_prev: None,
             channel_pids: BTreeMap::new(),
+            last_sample_ms: f64::NEG_INFINITY,
         }
     }
 }
@@ -49,7 +51,10 @@ pub fn start(handle: &LoopHandle<'static, Neon>) -> anyhow::Result<()> {
     handle
         .insert_source(Timer::immediate(), |_, _, neon: &mut Neon| {
             neon.sample_telemetry();
-            let ms = neon.cfg.telemetry.sample_interval_ms.clamp(100, 60_000);
+            neon.renew_visualizer();
+            // Tick often enough to renew the visualizer lease; samples are
+            // taken at `telemetry.sample_interval_ms`.
+            let ms = neon.cfg.telemetry.sample_interval_ms.clamp(100, 60_000).min(1000);
             TimeoutAction::ToDuration(Duration::from_millis(u64::from(ms)))
         })
         .map_err(|e| anyhow::anyhow!("cannot start the telemetry timer: {e}"))?;
@@ -74,6 +79,28 @@ impl Neon {
             .any(|c| c.kind == ChannelKind::Monitor && (c.page == self.grid.page() || focused == Some(c.id.as_str())))
     }
 
+    /// Keep the sound service's visualizer capture running while an Audio
+    /// Visualizer tile is on screen or its channel is open.
+    pub fn renew_visualizer(&mut self) {
+        if !self.cfg.audio.visualizer.enabled {
+            return;
+        }
+        let now = self.now();
+        let focused = match self.grid.view() {
+            View::Focus(id) => Some(id.as_str()),
+            _ => None,
+        };
+        let page = self.grid.page();
+        let grid_visible = self.grid.frame(now).grid_opacity > 0.001;
+        let shown = self.grid.channels.iter().any(|c| {
+            c.kind == ChannelKind::Visualizer && ((grid_visible && c.page == page) || focused == Some(c.id.as_str()))
+        });
+        if shown && now - self.visualizer_lease_ms >= 2000.0 {
+            self.visualizer_lease_ms = now;
+            self.ipc.call_quietly("sound.visualizer", json!({"active": true}));
+        }
+    }
+
     /// The client pid behind a window.
     pub fn window_pid(&self, id: neontv_grid::WindowId) -> Option<u32> {
         let e = self.windows.get(&id)?;
@@ -89,6 +116,12 @@ impl Neon {
             return;
         }
         let now = self.now();
+        let interval = f64::from(self.cfg.telemetry.sample_interval_ms.clamp(100, 60_000));
+        // Timer ticks may come early (they also renew the visualizer lease).
+        if now - self.telemetry.last_sample_ms < interval - 50.0 {
+            return;
+        }
+        self.telemetry.last_sample_ms = now;
         let pids: BTreeMap<String, u32> = self
             .grid
             .channels

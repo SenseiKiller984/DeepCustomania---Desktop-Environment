@@ -1,8 +1,10 @@
 //! `neontv-compositor`: the NeonTV Wayland compositor (library part; the
 //! binary is a thin wrapper around [`run`]).
 
+pub mod autostart;
 pub mod backend;
 pub mod console;
+pub mod gamepad;
 pub mod handlers;
 pub mod hotkeys;
 pub mod input;
@@ -148,6 +150,9 @@ pub fn run(args: Args) -> anyhow::Result<()> {
     println!("WAYLAND_DISPLAY={}", socket_name.to_string_lossy());
 
     telemetry::start(&handle)?;
+    gamepad::start(&handle)?;
+    neon.autostart.reconcile(&neon.cfg.session.autostart.clone());
+    autostart::start(&handle)?;
     neon.start_xwayland();
     for cmd in &args.exec {
         let argv: Vec<String> = cmd.split_whitespace().map(str::to_owned).collect();

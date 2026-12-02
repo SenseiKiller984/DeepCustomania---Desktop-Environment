@@ -22,6 +22,7 @@ pub mod icons;
 pub mod pack;
 #[cfg(feature = "render")]
 pub mod raster;
+pub mod sounds;
 #[cfg(feature = "render")]
 pub mod text;
 pub mod theme;

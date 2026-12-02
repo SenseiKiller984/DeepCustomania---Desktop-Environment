@@ -27,6 +27,8 @@ enum Pending {
     Console(String),
     /// `neontv.stats` for the IPC monitor.
     Stats,
+    /// Fire-and-forget; errors are expected (an optional component).
+    Quiet,
 }
 
 /// Connection to `neontvd` (optional: the compositor also runs standalone).
@@ -77,6 +79,13 @@ impl Ipc {
     pub fn request_stats(&mut self) {
         if self.connected() && !self.pending.values().any(|p| matches!(p, Pending::Stats)) {
             self.call("neontv.stats", Value::Null, Pending::Stats);
+        }
+    }
+
+    /// Call a method of an optional component; failures are ignored.
+    pub fn call_quietly(&mut self, method: &str, params: Value) {
+        if self.connected() {
+            self.call(method, params, Pending::Quiet);
         }
     }
 
@@ -131,7 +140,7 @@ impl Neon {
                 }
                 self.ipc.call(
                     "events.subscribe",
-                    json!({"topics": ["config.changed"]}),
+                    json!({"topics": ["config.changed", "sound.spectrum"]}),
                     Pending::Ignore("events.subscribe".into()),
                 );
                 self.ipc.call("config.get", json!({}), Pending::ConfigGet);
@@ -164,12 +173,21 @@ impl Neon {
                 }
             }
             BridgeEvent::Event(ev) => {
-                if self.console_active() && self.ipc.console_sub.is_some() {
+                if self.console_active() && self.ipc.console_sub.is_some() && ev.topic != "sound.spectrum" {
                     self.console.event(&ev.topic, &ev.data);
                     self.dirty = true;
                 }
-                if ev.topic == "config.changed" {
-                    self.apply_changes(&ev.data);
+                match ev.topic.as_str() {
+                    "config.changed" => self.apply_changes(&ev.data),
+                    "sound.spectrum" => {
+                        let bands: Vec<f32> = ev.data["bands"]
+                            .as_array()
+                            .map(|a| a.iter().filter_map(|v| v.as_f64().map(|f| f as f32)).collect())
+                            .unwrap_or_default();
+                        self.spectrum = Some((bands, self.now()));
+                        self.dirty = true;
+                    }
+                    _ => {}
                 }
             }
             BridgeEvent::Call(req) => {
@@ -249,6 +267,8 @@ impl Neon {
         self.configure_all();
         self.update_focus();
         self.sync_console_feed();
+        let autostart = self.cfg.session.autostart.clone();
+        self.autostart.reconcile(&autostart);
         self.dirty = true;
     }
 
@@ -593,6 +613,7 @@ impl Neon {
                     Err(e) => Err(RpcError::invalid_params(e)),
                 }
             }
+            "session.autostart" => Ok(self.autostart.to_json()),
             "session.exit" => {
                 tracing::info!("session.exit requested");
                 self.loop_signal.stop();
