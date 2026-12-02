@@ -13,6 +13,7 @@ members = [
     "crates/neontv-store",
     "crates/neontv-settings",
     "crates/neontv-files",
+    "crates/neontv-session",
     "crates/neontv-daemon",
     "crates/neontv-compositor",
     "crates/neontvctl",

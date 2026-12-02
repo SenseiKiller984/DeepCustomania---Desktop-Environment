@@ -1,0 +1,81 @@
+# Maintainer: NeonTV contributors
+#
+# Builds NeonTV from the latest commit. `makepkg -si` in this directory
+# installs it; pick "NeonTV" in your display manager, or run
+# `neontv-session` from a TTY.
+
+pkgname=neontv-git
+_repo=DeepCustomania---Desktop-Environment
+pkgver=r0.0000000
+pkgrel=1
+pkgdesc="Channel-grid Wayland desktop environment with live previews, theme packs and a Homebrew Store"
+arch=('x86_64' 'aarch64')
+url="https://github.com/SenseiKiller984/${_repo}"
+license=('GPL-3.0-or-later')
+depends=(
+  'alsa-lib'
+  'fontconfig'
+  'gcc-libs'
+  'glibc'
+  'libdrm'
+  'libinput'
+  'libxkbcommon'
+  'mesa'
+  'pixman'
+  'seatd'
+  'systemd-libs'
+  'wayland'
+)
+makedepends=('cargo' 'git')
+optdepends=(
+  'paru: AUR packages in the Homebrew Store'
+  'yay: AUR packages in the Homebrew Store'
+  'flatpak: Flatpak apps in the Homebrew Store'
+  'pacman-contrib: faster update checks (checkupdates)'
+  'polkit: installing packages and mounting drives'
+  'udisks2: mounting removable drives in Storage'
+  'xdg-utils: opening files from Storage'
+  'foot: the default terminal channel'
+  'xwayland-satellite: X11 applications'
+  'libpulse: parec, which feeds the Audio Visualizer'
+  'pipewire-pulse: PulseAudio compatibility for PipeWire (visualizer capture)'
+  'inter-font: the default theme font'
+  'libarchive: extracting 7z, rar and iso archives (bsdtar)'
+)
+provides=('neontv')
+conflicts=('neontv')
+options=('!lto')
+source=("git+${url}.git")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "${_repo}"
+  printf "r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+  cd "${_repo}"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "${_repo}"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release --workspace
+}
+
+check() {
+  cd "${_repo}"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  # Unit tests; the end-to-end suites need a Wayland test client and fonts.
+  cargo test --frozen --release --workspace --lib
+}
+
+package() {
+  cd "${_repo}"
+  make install DESTDIR="${pkgdir}" PREFIX=/usr PROFILE=release
+  install -Dm644 LICENSE -t "${pkgdir}/usr/share/licenses/${pkgname}/"
+}

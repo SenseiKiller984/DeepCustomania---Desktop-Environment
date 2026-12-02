@@ -9,8 +9,9 @@ PROFILE ?= release
 BINDIR  := $(DESTDIR)$(PREFIX)/bin
 DATADIR := $(DESTDIR)$(PREFIX)/share/neontv
 DOCDIR  := $(DESTDIR)$(PREFIX)/share/doc/neontv
+SESSDIR := $(DESTDIR)$(PREFIX)/share/wayland-sessions
 TARGET  := target/$(if $(filter dev,$(PROFILE)),debug,$(PROFILE))
-BINS    := neontvd neontv-compositor neontv-sound neontv-store neontv-settings neontv-files neontvctl
+BINS    := neontvd neontv-session neontv-compositor neontv-sound neontv-store neontv-settings neontv-files neontvctl
 
 .PHONY: all build test check fmt clippy bless install uninstall clean
 
@@ -46,10 +47,13 @@ install:
 	cp -r crates/neontv-assets/builtin/themes/. $(DATADIR)/themes/
 	cp -r crates/neontv-assets/builtin/icons/. $(DATADIR)/icons/
 	install -m644 DOCS.md README.md $(DOCDIR)/
+	# Display managers list Wayland sessions from here.
+	install -Dm644 data/neontv.desktop $(SESSDIR)/neontv.desktop
 
 uninstall:
 	for b in $(BINS); do rm -f $(BINDIR)/$$b; done
 	rm -rf $(DATADIR) $(DOCDIR)
+	rm -f $(SESSDIR)/neontv.desktop
 
 clean:
 	$(CARGO) clean

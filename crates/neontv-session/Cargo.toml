@@ -1,0 +1,27 @@
+[package]
+name = "neontv-session"
+description = "NeonTV session launcher: environment, neontvd, the compositor, logging and shutdown"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "neontv-session"
+path = "src/main.rs"
+
+[dependencies]
+neontv-ipc.workspace = true
+neontv-config.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+libc.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

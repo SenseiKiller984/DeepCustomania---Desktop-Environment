@@ -3401,6 +3401,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "neontv-session"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "libc",
+ "neontv-config",
+ "neontv-ipc",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "neontv-settings"
 version = "0.1.0"
 dependencies = [

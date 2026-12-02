@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=NeonTV
+Comment=A channel-grid desktop environment with a Homebrew Store
+Exec=neontv-session
+TryExec=neontv-session
+Type=Application
+DesktopNames=NeonTV
+Keywords=wayland;neontv;
