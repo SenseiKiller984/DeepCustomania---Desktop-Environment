@@ -164,6 +164,17 @@ pub fn init(neon: &mut Neon, handle: &LoopHandle<'static, Neon>) -> anyhow::Resu
     let formats = renderer.dmabuf_formats();
     let global = neon.dmabuf_state.create_global::<Neon>(&neon.display_handle, formats);
     neon.dmabuf_global = Some(global);
+    // Captures can go straight into clients' dmabufs on this device.
+    let render_formats = renderer.egl_context().dmabuf_render_formats().clone();
+    let mut caps: Vec<(Fourcc, Vec<u64>)> = Vec::new();
+    for code in [Fourcc::Xrgb8888, Fourcc::Argb8888] {
+        let mods: Vec<u64> = render_formats.iter().filter(|f| f.code == code).map(|f| u64::from(f.modifier)).collect();
+        if !mods.is_empty() {
+            caps.push((code, mods));
+        }
+    }
+    neon.screencopy.dmabuf =
+        (!caps.is_empty()).then(|| crate::screencopy::DmabufCaps { device: node.dev_id(), formats: caps });
 
     // libinput.
     let mut libinput_ctx = Libinput::new_with_udev::<LibinputSessionInterface<LibSeatSession>>(session.clone().into());

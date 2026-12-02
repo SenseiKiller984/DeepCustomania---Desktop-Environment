@@ -16,6 +16,7 @@ pub mod render;
 pub mod screencopy;
 pub mod shader;
 pub mod state;
+pub mod tablets;
 pub mod telemetry;
 
 use clap::{Parser, ValueEnum};

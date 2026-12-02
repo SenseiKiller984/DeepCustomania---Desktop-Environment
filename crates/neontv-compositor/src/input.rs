@@ -47,6 +47,12 @@ impl Neon {
                 self.pointer_button(event.button_code(), event.state(), event.time_msec())
             }
             InputEvent::PointerAxis { event } => self.pointer_axis::<I>(&event),
+            InputEvent::DeviceAdded { device } => self.tablet_device(&device, true),
+            InputEvent::DeviceRemoved { device } => self.tablet_device(&device, false),
+            InputEvent::TabletToolProximity { event } => self.tablet_proximity::<I>(&event),
+            InputEvent::TabletToolAxis { event } => self.tablet_axis::<I>(&event),
+            InputEvent::TabletToolTip { event } => self.tablet_tip::<I>(&event),
+            InputEvent::TabletToolButton { event } => self.tablet_button::<I>(&event),
             _ => {}
         }
     }

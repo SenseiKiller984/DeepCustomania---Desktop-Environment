@@ -641,6 +641,21 @@ impl Neon {
             }
             "session.autostart" => Ok(self.autostart.to_json()),
             "display.list" => Ok(self.display_list()),
+            "compositor.tablet" => {
+                #[derive(Deserialize, Default)]
+                #[serde(default)]
+                struct P {
+                    x: f64,
+                    y: f64,
+                    pressure: Option<f64>,
+                    down: bool,
+                    out: bool,
+                }
+                params::<P>(p).map(|P { x, y, pressure, down, out }| {
+                    let pressure = pressure.unwrap_or(if down { 0.5 } else { 0.0 });
+                    self.virtual_pen((x, y).into(), pressure, down, out)
+                })
+            }
             "display.identify" => {
                 #[derive(Deserialize, Default)]
                 #[serde(default)]

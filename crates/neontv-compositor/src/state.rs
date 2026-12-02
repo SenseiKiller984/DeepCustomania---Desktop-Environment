@@ -141,6 +141,8 @@ pub struct Neon {
     pub protocols: crate::protocols::Protocols,
     pub screencopy: crate::screencopy::Screencopy,
     pub displays: crate::displays::Displays,
+    pub tablet_manager: smithay::wayland::tablet_manager::TabletManagerState,
+    pub tablets: crate::tablets::Virtual,
     pub ipc: Ipc,
     pub xwayland_display: Option<u32>,
     /// Something changed; the backend should render.
@@ -182,6 +184,7 @@ impl Neon {
         let protocols = crate::protocols::Protocols::new(dh, loop_handle.clone(), &primary_selection_state);
         let screencopy = crate::screencopy::Screencopy::new(dh);
         let displays = crate::displays::Displays::new(dh);
+        let tablet_manager = smithay::wayland::tablet_manager::TabletManagerState::new::<Neon>(dh);
         let viewporter_state = ViewporterState::new::<Self>(dh);
         let mut seat: Seat<Self> = seat_state.new_wl_seat(dh, "seat0");
         let kb = &cfg.input.keyboard;
@@ -257,6 +260,8 @@ impl Neon {
             protocols,
             screencopy,
             displays,
+            tablet_manager,
+            tablets: crate::tablets::Virtual::default(),
             ipc,
             xwayland_display: None,
             dirty: true,

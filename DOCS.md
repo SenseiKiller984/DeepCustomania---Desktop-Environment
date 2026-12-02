@@ -198,12 +198,12 @@ In focus mode, keyboard and pointer go to the channel's windows. The back button
 | Buffers and scaling | wl_shm, linux-dmabuf (winit and udev backends), viewporter, fractional-scale |
 | Outputs | wl_output, xdg-output |
 | Clipboard | wl_data_device (drag and drop), primary selection, wlr data-control (clipboard managers) |
-| Input | cursor-shape, pointer constraints and relative pointer (games, emulators, remote desktops), keyboard-shortcuts-inhibit (the focused client gets every key, hotkeys included) |
+| Input | cursor-shape, pointer constraints and relative pointer (games, emulators, remote desktops), keyboard-shortcuts-inhibit (the focused client gets every key, hotkeys included), tablet-v2 (drawing tablets: proximity, pressure, tilt, distance, rotation, slider, wheel, tip and buttons) |
 | Session | ext-session-lock ([4.12](#412-locking-and-idle)), ext-idle-notify, idle-inhibit |
 | Colour | wlr-gamma-control ([4.11](#411-screens-neondisplays)) |
-| Capture | wlr-screencopy for shm buffers ([4.13](#413-screen-capture)) |
+| Capture | wlr-screencopy and ext-image-copy-capture with ext-image-capture-source (screens and single windows), into shm or dmabuf buffers ([4.13](#413-screen-capture)) |
 
-Not yet: screencopy into dmabufs, ext-image-copy-capture, tablets.
+Not offered: cursor-image capture sessions (ext-image-copy-capture cursor sessions stop at once; captures can paint the cursor in instead).
 
 ### 4.6 Shell visuals
 
@@ -265,7 +265,16 @@ The compositor tracks activity itself. With no input for `session.idle.dim_after
 
 ### 4.13 Screen capture
 
-`compositor.screenshot {"path", "cursor"?, "output"?}` saves a PNG of the primary screen (or the named one) on every backend, upright and with the shader background, by rendering the scene once more into an offscreen buffer. Clients capture with wlr-screencopy (grim, wf-recorder, OBS with wlrobs): whole screens or regions, `copy` (the next frame, at once) and `copy_with_damage` (waits for a change), into XRGB8888/ARGB8888 shm buffers, in the screen's buffer orientation as the protocol specifies.
+`compositor.screenshot {"path", "cursor"?, "output"?}` saves a PNG of the primary screen (or the named one) on every backend, upright and with the shader background, by rendering the scene once more into an offscreen buffer.
+
+Clients capture with:
+
+* **wlr-screencopy** (grim, wf-recorder, OBS with wlrobs): whole screens or regions; `copy` (the next frame, at once) and `copy_with_damage` (waits for a change).
+* **ext-image-copy-capture** (xdg-desktop-portal backends and newer recorders): sessions on a screen (ext-output-image-capture-source) or on a single window picked from the foreign toplevel list (ext-foreign-toplevel-image-capture-source), which captures exactly that window at its screen's scale, transparent where it is. A session's first frame comes at once, later ones when something changed; sessions announce new constraints when their source changes size and stop when it goes away; `paint_cursors` draws the pointer in.
+
+Both take XRGB8888/ARGB8888 shm buffers everywhere, and dmabufs (rendered into directly, no copy) on the DRM backend, which announces its render device and modifiers. Screens are captured in their buffer orientation with the transform reported, as the protocols specify.
+
+**Tablets.** Drawing tablets (libinput) are announced over tablet-v2 with their tools; tablet-aware applications (GTK, Qt, Krita, Inkscape…) get pressure, tilt and the rest. A tablet maps onto the primary screen; the pen also moves the shell's pointer, and its tip clicks on the grid and the shell's buttons. `compositor.tablet` drives a virtual tablet for automation.
 
 ## 5. Configuration engine
 
@@ -1143,6 +1152,7 @@ A `Package` is `{id, backend, name, version, description, repo, installed, insta
 | `compositor.screenshot` | `path`, `cursor` (default false), `output` (default the primary) | `path`, `width`, `height` (answered after the next frame; every backend) |
 | `display.list` | – | `layout`, `night_light` (`enabled`, `temperature`, `tint`), `outputs: [{name, make, model, physical_mm, enabled, active, primary, mirror, x, y, width, height, scale, transform, mode, modes: [{width, height, refresh, preferred}], channel, gamma}]` (`gamma`: `client`, `night_light` or null) |
 | `display.identify` | `seconds` (default 3) | shows each screen's number and name on it; `screens` |
+| `compositor.tablet` | `x`, `y`, `pressure` (0–1), `down` (tip), `out` (leave proximity) | moves the virtual tablet's pen; `near`, `down`, `x`, `y` |
 | `compositor.pointer` | `x`, `y` | synthetic pointer motion; returns position and hover |
 | `compositor.click` | `x`?, `y`?, `button`? | synthetic click |
 | `compositor.key` | `codes`: evdev key codes | synthetic key presses (pressed in order, released in reverse); returns `view`, `selection`, `mode` |
