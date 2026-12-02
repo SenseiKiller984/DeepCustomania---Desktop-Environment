@@ -121,7 +121,8 @@ dim_unfocused = 0.0
 
 # Channel frame borders.
 [theme.frame]
-# Channel frame artwork: `theme` (from the pack), `plain`, `glow`, `scanline` or `none`.
+# Channel frame artwork: `theme` (the pack's frame image, drawn from `width`/`radius` when it has
+# none), `plain` (always drawn) or `none`.
 style = "theme"
 # Border width in logical pixels.
 width = 2.0

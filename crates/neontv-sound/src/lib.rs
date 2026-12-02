@@ -36,6 +36,7 @@ use std::time::{Duration, Instant};
 /// Topics that play cues or change the music scene.
 pub const TOPICS: &[&str] = &[
     "config.changed",
+    "theme.changed",
     "grid.hover",
     "grid.page",
     "channel.opened",
@@ -304,6 +305,15 @@ impl Service {
                     self.config_dirty = true;
                 } else {
                     self.call("config.get", json!({}), Pending::Config);
+                }
+                return;
+            }
+            // The active pack was re-installed: pick up its new files.
+            "theme.changed" => {
+                if data["reinstalled"] == true
+                    && let Some(cfg) = &self.cfg
+                {
+                    self.lib = SoundLibrary::new(cfg);
                 }
                 return;
             }

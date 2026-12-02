@@ -140,7 +140,7 @@ impl Neon {
                 }
                 self.ipc.call(
                     "events.subscribe",
-                    json!({"topics": ["config.changed", "sound.spectrum"]}),
+                    json!({"topics": ["config.changed", "sound.spectrum", "theme.changed", "icons.changed"]}),
                     Pending::Ignore("events.subscribe".into()),
                 );
                 self.ipc.call("config.get", json!({}), Pending::ConfigGet);
@@ -179,6 +179,12 @@ impl Neon {
                 }
                 match ev.topic.as_str() {
                     "config.changed" => self.apply_changes(&ev.data),
+                    // The active pack was re-installed: same name, new files.
+                    "theme.changed" | "icons.changed" if ev.data["reinstalled"] == true => {
+                        tracing::info!("{} re-installed; reloading assets", ev.data["pack"]);
+                        self.assets = neontv_assets::AssetEngine::new(&self.cfg);
+                        self.dirty = true;
+                    }
                     "sound.spectrum" => {
                         let bands: Vec<f32> = ev.data["bands"]
                             .as_array()
@@ -269,6 +275,8 @@ impl Neon {
         self.sync_console_feed();
         let autostart = self.cfg.session.autostart.clone();
         self.autostart.reconcile(&autostart);
+        // neontvd's configuration is in: autostart may begin.
+        self.autostart.arm();
         self.dirty = true;
     }
 
@@ -614,6 +622,26 @@ impl Neon {
                 }
             }
             "session.autostart" => Ok(self.autostart.to_json()),
+            "compositor.console" => {
+                #[derive(Deserialize, Default)]
+                #[serde(default)]
+                struct P {
+                    lines: Option<usize>,
+                    run: Option<String>,
+                }
+                params::<P>(p).map(|P { lines, run }| {
+                    if let Some(cmd) = run {
+                        self.console.push(crate::console::LineKind::Input, &cmd);
+                        self.console_command(&cmd);
+                    }
+                    let lines: Vec<Value> = self
+                        .console
+                        .tail(lines.unwrap_or(50))
+                        .map(|(k, t)| json!({"kind": k.marker(), "text": t}))
+                        .collect();
+                    json!({"active": self.console_active(), "input": self.console.input, "lines": lines})
+                })
+            }
             "session.exit" => {
                 tracing::info!("session.exit requested");
                 self.loop_signal.stop();

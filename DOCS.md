@@ -2,7 +2,7 @@
 
 NeonTV is a Linux desktop environment built around a **channel grid**: a 4×3 page of animated 16:9 tiles. Each tile is a channel: an application with a live window preview, a launcher, a system monitor, an audio visualiser, or one of the built-in channels (Homebrew Store, Options, Storage). Everything is configurable at runtime, and every change applies live with no restart and no re-login.
 
-> **Status.** Phases 1 and 2 are implemented: the core daemon (`neontvd`), the configuration engine, the IPC protocol, the package engine, `neontvctl`, and the Wayland compositor with the channel grid, live previews, focus mode and hotkeys. Every configuration key below is validated and editable live; keys for components from later phases (the shell's visuals, the Store/Options/Storage channels, the theme and sound engines) only take visible effect once those exist. See [Roadmap](#12-roadmap).
+> **Status.** Phases 1–3 are implemented: the core daemon (`neontvd`), the configuration engine, the IPC protocol, the package engine and `neontvctl`; the Wayland compositor with the channel grid, live previews, focus mode and hotkeys; and the themed shell — theme and icon packs with live swapping, tile labels, clock, telemetry graphs, the Bare Bones console, the gamepad pointer, the sound service with an audio visualiser, and the Homebrew Store channel. Every configuration key below is validated and editable live; the few that belong to Phase 4 components (the Options and Storage channels, GLSL shader backgrounds) only take visible effect once those exist. See [Roadmap](#13-roadmap).
 
 > **Names and assets.** NeonTV takes inspiration from console channel menus but uses no third-party trademarks, art, sounds or fonts. UI labels are generic (`Options`, `Storage`, `Homebrew Store`). Theme packs are a NeonTV format; users can install any pack they make or obtain.
 
@@ -16,10 +16,11 @@ Contents:
 6. [Configuration key reference](#6-configuration-key-reference)
 7. [IPC protocol](#7-ipc-protocol)
 8. [Package engine (Homebrew Store)](#8-package-engine-homebrew-store)
-9. [neontvctl](#9-neontvctl)
-10. [Theme pack format](#10-theme-pack-format)
-11. [Icon pack format](#11-icon-pack-format)
-12. [Roadmap](#12-roadmap)
+9. [Sound service](#9-sound-service)
+10. [neontvctl](#10-neontvctl)
+11. [Theme pack format](#11-theme-pack-format)
+12. [Icon pack format](#12-icon-pack-format)
+13. [Roadmap](#13-roadmap)
 
 ---
 
@@ -57,10 +58,10 @@ Modes are plain data in `[modes.<name>]` (see [5.5](#55-mode-profiles)). Edit th
             │ package job queue ─▶ pacman · paru/yay · apt-get · flatpak (one at a time)      │
             └───────────────▲──────────────────▲──────────────────▲───────────────▲──────────┘
                             │                  │                  │               │
-                 neontv-compositor     Store / Options /    neontvctl
-                 (providers grid,      Storage channels     scripts
-                  channel, window,     (Slint apps,
-                  compositor, session)  Phases 3–4)
+        neontv-compositor        neontv-sound        neontv-store        neontvctl
+        (grid, channel, window,  (sound: cues,       (store: the         scripts
+         compositor, session,     music, visualiser)  Homebrew Store,
+         telemetry)                                   a Slint app)
 ```
 
 Every component is a separate process that talks to the others only through `neontvd`. A crash in one component never takes down the configuration engine or the others, and any component can be restarted on its own.
@@ -73,26 +74,30 @@ Every component is a separate process that talks to the others only through `neo
 | `neontv-pkg` | lib | Package backends (pacman, AUR, apt, Flatpak), progress parsers, job runner. |
 | `neontv-daemon` | lib + `neontvd` | The hub: IPC server, live config, hot reload, package jobs, process spawning. |
 | `neontv-grid` | lib | The channel grid as plain logic: layout for any output and aspect, window-to-channel routing, navigation, hit testing, focus-mode zoom, easing curves and springs. No Wayland dependency. |
-| `neontv-compositor` | lib + `neontv-compositor` | The smithay-based Wayland compositor: protocols, rendering, input, hotkeys, IPC provider; udev, winit and headless backends. |
+| `neontv-assets` | lib | Theme packs (TOML/XML), icon packs with inheritance, pack install, sound/music resolution; with the `render` feature also SVG/PNG rasterising, text (cosmic-text), drawing primitives and the cached asset engine. |
+| `neontv-telemetry` | lib | CPU, core, memory, GPU, temperature, network, disk and per-process sampling from `/proc` and `/sys`; bounded histories. |
+| `neontv-compositor` | lib + `neontv-compositor` | The smithay-based Wayland compositor: protocols, textured shell rendering, input, gamepads, hotkeys, telemetry, autostart, IPC provider; udev, winit and headless backends. |
+| `neontv-sound` | lib + `neontv-sound` | The sound service: interface cues, background music, the visualiser feed (rodio). |
+| `neontv-store` | lib + `neontv-store` | The Homebrew Store channel (Slint). |
 | `neontvctl` | bin | Command-line control. |
 
 **Zero-restart rule.** A configuration change becomes a list of leaf-level `config.changed` events. Every component applies changes from those events. `neontvd` applies its own settings live too: log level, socket path (it re-binds and existing connections survive), file watching, IPC limits, package backends.
 
 ## 3. Building and running
 
-Requirements: Rust 1.88 or newer and a C compiler. The compositor also needs the development files of libudev, libinput, libseat, gbm, libdrm, xkbcommon, wayland and pixman:
+Requirements: Rust 1.89 or newer (1.95 for `neontv-store`, which uses Slint 1.19) and a C compiler. The compositor also needs the development files of libudev, libinput, libseat, gbm, libdrm, xkbcommon, wayland and pixman, and the sound service those of ALSA:
 
 ```bash
-sudo pacman -S --needed libinput seatd mesa libxkbcommon wayland pixman                      # Arch
-sudo apt install libudev-dev libinput-dev libseat-dev libgbm-dev libdrm-dev libxkbcommon-dev libwayland-dev libpixman-1-dev   # Debian/Ubuntu
+sudo pacman -S --needed libinput seatd mesa libxkbcommon wayland pixman alsa-lib fontconfig inter-font   # Arch
+sudo apt install libudev-dev libinput-dev libseat-dev libgbm-dev libdrm-dev libxkbcommon-dev libwayland-dev libpixman-1-dev libasound2-dev libfontconfig-dev fonts-inter   # Debian/Ubuntu
 ```
 
-Running on hardware needs an EGL/GLES driver (Mesa or vendor) and seatd or logind.
+Running on hardware needs an EGL/GLES driver (Mesa or vendor) and seatd or logind. The default theme uses the Inter font when it is installed and falls back to DejaVu Sans or any sans-serif font. PipeWire and PulseAudio play the shell's sounds through their ALSA plugins.
 
 ```bash
 cargo build --release          # or: make
 cargo test --workspace         # or: make test
-sudo make install PREFIX=/usr  # installs neontvd, neontv-compositor, neontvctl, the sample config and DOCS.md
+sudo make install PREFIX=/usr  # installs neontvd, neontv-compositor, neontv-sound, neontv-store, neontvctl, the sample config, the built-in packs and DOCS.md
 ```
 
 Run the daemon (normally the session launcher does this):
@@ -109,12 +114,14 @@ neontvd --print-socket
 | `NEONTV_SOCKET` | Socket path for clients and the daemon (overridden by `ipc.socket_path` in the daemon). |
 | `NEONTV_LOG` / `RUST_LOG` | Start-up log filter, beats `general.log_level`. |
 | `NEONTV_FAKE_STEP` | Seconds between steps of the test `fake` package backend. |
+| `NEONTV_SOUND_SILENT` | Same as `neontv-sound --silent`: resolve and report cues without opening an audio device. |
+| `SLINT_BACKEND` | Slint's renderer for the Store: `winit-software` forces software rendering (no GPU, or a compositor without dmabuf). |
 
 Processes started through `process.spawn` get `NEONTV_SOCKET` pointing at the running daemon.
 
 ## 4. Compositor
 
-`neontv-compositor` is a Wayland compositor built on [smithay](https://github.com/Smithay/smithay). It owns the screen, routes every window into a channel, draws the channel grid with live previews, and handles input and hotkeys. It runs standalone with a local copy of the configuration; when `neontvd` is running it follows configuration changes live and provides the `grid`, `channel`, `window`, `compositor` and `session` IPC namespaces.
+`neontv-compositor` is a Wayland compositor built on [smithay](https://github.com/Smithay/smithay). It owns the screen, routes every window into a channel, draws the channel grid with live previews, and handles input and hotkeys. It runs standalone with a local copy of the configuration; when `neontvd` is running it follows configuration changes live and provides the `grid`, `channel`, `window`, `compositor`, `session` and `telemetry` IPC namespaces.
 
 ### 4.1 Running it
 
@@ -147,8 +154,7 @@ Focus-mode windows are sized to the focus area (`focus.letterbox` with `display.
 * **Layout:** `grid.columns × grid.rows` tiles of `grid.tile_aspect`, separated by `grid.gap`, inside `grid.margin` of the safe area (`display.aspect`, `display.safe_area_margin`). The corner buttons sit below the grid; page arrows and dots appear when there is more than one page.
 * **Live previews:** each channel's main window is drawn scaled into its tile. Previewed windows get frame callbacks at `grid.thumbnail_fps`, windows in focus every frame, and hidden windows once a second, so apps off screen do not render at full rate. `grid.live_previews = false` shows channel art instead.
 * **Motion:** a hovered tile grows and lifts (`grid.hover_scale`, `grid.hover_lift`, `animation.transitions.tile_hover`, a spring by default). Pages slide (`page_flip`). Opening a channel zooms its tile to full screen (`channel_open`, `focus.zoom_from_tile`) and closing zooms back (`channel_close`). `animation.enabled` and `animation.speed` apply to all of them.
-* **Modes:** Bare Bones draws a wireframe grid in `barebones.outline_color` on `barebones.background`, without previews, and outlines the focused window. Store mode makes `grid.home` open the Store channel. Advanced and Expert publish `compositor.frame` timing events; their on-screen graphs arrive with the Phase 3 shell.
-* **Placeholders:** Phase 2 draws the shell with flat shapes in theme colours. Tile labels, the clock, icons, textured frames, rounded corners, theme backgrounds and the cursor theme arrive with the Phase 3 asset engine.
+* **Modes:** Bare Bones draws a wireframe grid in `barebones.outline_color` on `barebones.background`, without previews, outlines the focused window and shows the console ([4.7](#47-bare-bones-console)). Store mode makes `grid.home` open the Store channel. Advanced and Expert show telemetry ([4.8](#48-telemetry)).
 
 ### 4.4 Input
 
@@ -172,7 +178,46 @@ In focus mode, keyboard and pointer go to the channel's windows. The back button
 
 Supported: xdg-shell (toplevels and popups), xdg-decoration, wlr-layer-shell (bars, notification daemons and launchers, with exclusive keyboard focus), wl_shm, linux-dmabuf (winit and udev backends), viewporter, wl_data_device and primary selection (clipboard, drag and drop), wl_output and xdg-output.
 
-Not yet: popup grabs (popups do not close on outside clicks), more than one monitor on the udev backend (the first connected display is used; connector changes trigger a re-scan), screencopy, session lock, gamepad pointer, relative pointer and pointer constraints.
+Not yet: popup grabs (popups do not close on outside clicks), more than one monitor on the udev backend (the first connected display is used; connector changes trigger a re-scan), screencopy, session lock, relative pointer and pointer constraints.
+
+### 4.6 Shell visuals
+
+The shell is drawn from the asset engine (`neontv-assets`): every frame, glow, icon, label and background is rasterised once (resvg, tiny-skia, cosmic-text), uploaded as a texture and cached by a content key within `icons.cache_budget_mb`. Changing `theme.pack`, `theme.overrides`, `icons.*`, `fonts.*`, `theme.frame.*`, `theme.background.*` or `cursor.*` produces new keys, so the next frame shows the new look: nothing restarts and no window is touched.
+
+| Element | Source |
+|---|---|
+| Background | The pack's `[background]` (image, or a sprite sheet animated at its `fps × theme.background.speed`) behind everything; `theme.background.kind = "color"` uses `theme.background.color`, `"image"` uses `theme.background.image` with `fit`. Drifting particles (`[background.particles]`) while the grid is shown and `theme.background.animate` is on, at up to 30 fps. |
+| Tiles | A rounded panel in `surface`, the live preview inset inside the frame's rounded corners, or the channel's icon (or its `banner` image for `preview = "banner"`), then the frame: the pack's nine-slice `frame.image`/`hover_image`, or one drawn from `theme.frame.width`/`radius` in `tile_frame` (hover: `accent`). Hover adds the glow (`theme.frame.glow_radius`, `glow_intensity`) and cross-fades to the hover frame. Empty slots follow `grid.empty_slot`. |
+| Labels | Channel titles in `fonts.label` and `tile_label`, per `grid.labels` (`hover`, `always`, `never`) and `grid.label_position` (`inside` on a pill at the bottom of the tile, or `below`). |
+| Corner buttons | Round buttons with the icon from `grid.corner_buttons.*.icon` and the label beside them; a pack's `[buttons] options` / `storage` images replace them. Page arrows likewise (`page_prev`, `page_next`). |
+| Clock | `grid.clock.format` over `grid.clock.date_format` at `grid.clock.placement`; the separator blinks with `blink_separator` without moving the digits. The compositor redraws when the text changes. |
+| Focus mode | The back button (`[buttons] back`, or a round button with `neontv-back`). A channel without a window shows its icon and title; the System Monitor shows a dashboard and the Audio Visualizer a full-screen spectrum. |
+| Pointer | On the udev backend, the pack's `[cursor] pointer` at `cursor.size` when `cursor.theme = "neon"`; clients may set their own cursor surface. |
+
+### 4.7 Bare Bones console
+
+In Bare Bones mode (`shell.home = "tty"`) a TTY-style console covers the bottom (`barebones.position`: `bottom`, `top` or `full`) with `barebones.lines` lines in `fonts.mono` and `barebones.text_color` at `barebones.opacity`. With `barebones.show_ipc_traffic` it shows bus events (`<`) and calls made to the compositor (`>`). Typing with no window focused fills the prompt (`barebones.prompt`); Enter runs `namespace.method {json params}`: the compositor's own methods answer at once (`=`), everything else goes through neontvd and its answer appears when it arrives; errors show as `!`. Arrow keys still move the grid selection while the prompt is empty. `compositor.console` reads the console and runs commands over IPC.
+
+### 4.8 Telemetry
+
+The compositor samples the system (`neontv-telemetry`) every `telemetry.sample_interval_ms` while something shows it: `telemetry.enabled` (the Advanced and Expert modes), a System Monitor tile on the visible page, or the System Monitor channel open. Each sample has whole-machine and per-core CPU load, memory and swap, GPU load (drivers that report `gpu_busy_percent`, such as amdgpu), the hottest CPU and GPU temperature sensors (`k10temp`, `coretemp`, `zenpower`, `amdgpu`, …), network and disk throughput, and the CPU and memory of each channel's process tree. Histories hold `telemetry.history_len` points. Values the hardware does not report show as `n/a`.
+
+| Where | What |
+|---|---|
+| System Monitor tile | CPU and memory graphs (`telemetry.graph_style`: `area`, `line` or `bars`). |
+| System Monitor channel | A dashboard: processor, cores, memory and swap, graphics, temperature, network and disk. |
+| Tiles (`telemetry.tile_overlay`) | A strip with the channel's process-tree CPU (in cores) and memory, and a CPU graph. |
+| Chips (`telemetry.metrics`) | A row of metric chips with sparklines at `telemetry.placement`: `cpu`, `gpu`, `memory`, `temperature` (`telemetry.temperature_unit`), `network`, `disk`, `frame_time`; plus `ipc` (bus messages per second, from `neontv.stats`) with `telemetry.ipc_monitor`, and `fps` with `render.debug.fps_overlay`. |
+
+With `telemetry.enabled` every sample is published as a `telemetry.sample` event. `telemetry.get` returns the latest sample, frame timing, the IPC rate, the pid of each channel and optionally the histories; `neontvctl telemetry --watch` follows them.
+
+### 4.9 Gamepads
+
+With `cursor.gamepad.enabled`, the first pad whose name contains `cursor.gamepad.device` (`auto`: any) drives the pointer: `cursor.gamepad.stick` moves it at up to `speed` logical pixels per second after a radial `deadzone`, shaped by `acceleration` (1 = linear, 2 = fine control near the centre). `scroll_stick` flips grid pages, or scrolls the focused window. `cursor.gamepad.buttons` maps buttons (`south`, `east`, `west`, `north`, `start`, `select`, `mode`, `left_bumper`, `right_bumper`, `left_trigger`, `right_trigger`, `left_thumb`, `right_thumb`, `dpad_*`) to actions: `click`, `secondary_click`, `middle_click` (pressed and released with the button), `back`, `home`, `page_prev`, `page_next`, `up`/`down`/`left`/`right` (grid selection), `activate`, `mode_cycle`, or `call:<method>`. Pads are hot-plugged.
+
+### 4.10 Autostart
+
+The compositor starts `session.autostart` programs once neontvd's configuration has arrived (or after 3 s without neontvd), each after its `delay_ms`, with the session environment. `restart` is `never`, `on_failure` (a non-zero exit) or `always`; a program that exits five times within a minute is given up on. Adding an entry starts it; removing one stops it (SIGTERM); and autostarted programs are stopped when the compositor exits, even on a crash. The default entry starts the sound service. `session.autostart` lists them with their state.
 
 ## 5. Configuration engine
 
@@ -348,7 +393,7 @@ Theme pack selection and live overrides.
 | `theme.variant` | enum | `"dark"` | Light/dark preference. |
 | `theme.overrides` | map of color | `{}` | Palette token overrides applied on top of the pack (`accent`, `background`, `surface`, `text`, …). |
 | **`theme.frame`** | table | | Channel frame borders. |
-| `theme.frame.style` | string | `"theme"` | Channel frame artwork: `theme` (from the pack), `plain`, `glow`, `scanline` or `none`. |
+| `theme.frame.style` | string | `"theme"` | Channel frame artwork: `theme` (the pack's frame image, drawn from `width`/`radius` when it has none), `plain` (always drawn) or `none`. |
 | `theme.frame.width` | float | `2.0` | Border width in logical pixels. |
 | `theme.frame.radius` | float | `14.0` | Corner radius in logical pixels. |
 | `theme.frame.glow_radius` | float | `12.0` | Radius of the outer glow in logical pixels. |
@@ -922,9 +967,14 @@ Clients can publish their own topics with `events.emit`. Topics in the daemon's 
 |---|---|
 | `window.opened` | `window`, `app_id`, `title`, `channel`, `created_channel` |
 | `window.closed` | `window`, `channel`, `channel_removed` |
-| `channel.opened` / `channel.closed` | `channel` |
+| `channel.opened` | `channel`, `kind` |
+| `channel.closed` | `channel` |
 | `grid.page` | `page` |
+| `grid.hover` | `target` (`{kind: "tile", page, slot}`, `corner_left`, `page_next`, `back`, …), `channel` — the pointer or selection moved onto it |
 | `compositor.frame` | `fps`, `avg_ms`, `max_ms`, once a second while `telemetry.enabled` |
+| `telemetry.sample` | as `telemetry.get` (without histories), every sample while `telemetry.enabled` |
+
+The sound service publishes `sound.spectrum` (`bands`: 0–1 per band, `audio.visualizer.fps` times a second while the visualiser is leased).
 
 ### 7.4 Providers
 
@@ -932,7 +982,7 @@ A component claims a namespace with `provider.register {"namespace": "grid"}`. C
 
 Reserved namespaces: `neontv`, `config`, `mode`, `events`, `provider`, `pkg`, `process`, `theme`, `icons`, `client`, `ipc`.
 
-`neontv-compositor` provides `grid`, `channel`, `window`, `compositor` and `session` (see [7.5](#75-method-reference)); the default hotkeys and corner buttons call them.
+`neontv-compositor` provides `grid`, `channel`, `window`, `compositor`, `session` and `telemetry`; `neontv-sound` provides `sound`; `neontv-store` provides `store` while it runs (see [7.5](#75-method-reference)). The default hotkeys and corner buttons call them.
 
 ### 7.5 Method reference
 
@@ -974,7 +1024,9 @@ Parameters are named (a JSON object). Unless noted, results are returned immedia
 | `mode.set` | `mode` | like `config.set` |
 | `mode.cycle` | `delta` (default 1; -1 = previous) | like `config.set` |
 | `theme.get` / `icons.get` | – | `pack` (+ `variant` / `fallback`) |
-| `theme.set` / `icons.set` | `pack`, `persist` | like `config.set`; emits `theme.changed` / `icons.changed` |
+| `theme.set` / `icons.set` | `pack`, `persist` | like `config.set`; emits `theme.changed` / `icons.changed`. Unknown packs fail with `NOT_FOUND` (`data.available` lists the installed ones). |
+| `theme.list` / `icons.list` | – | installed packs: `[{id, name, version, author, license, path, builtin, warnings, active}]` |
+| `theme.install` / `icons.install` | `path` (a directory, `.tar`, `.tar.gz`/`.tgz` or `.tar.zst`/`.tzst`), `activate` | `installed` (the pack), and the `config.set` result when activated. Installs to `$XDG_DATA_HOME/neontv/{themes,icons}/<id>`, replacing an older copy atomically; re-installing the active pack reloads it live. |
 
 **Events, providers and processes**
 
@@ -1030,8 +1082,31 @@ A `Package` is `{id, backend, name, version, description, repo, installed, insta
 | `compositor.click` | `x`?, `y`?, `button`? | synthetic click |
 | `compositor.key` | `codes`: evdev key codes | synthetic key presses (pressed in order, released in reverse); returns `view`, `selection`, `mode` |
 | `session.exit` | – | `true`; stops the compositor |
+| `session.autostart` | – | autostart entries: `name`, `cmd`, `restart`, `running`, `pid`, `starts`, `pending` |
+| `compositor.console` | `lines`? (default 50), `run`? (a console command) | `active`, `input`, `lines: [{kind, text}]` (kinds `<` event, `>` call, `$` input, `=` result, `!` error) |
+| `telemetry.get` | `history`: bool | `enabled`, `sampling`, `sample` (`cpu`, `cores`, `mem_used`, `mem_total`, `swap_used`, `swap_total`, `gpu`, `cpu_temp`, `gpu_temp`, `net_rx`, `net_tx`, `disk_read`, `disk_write`, `procs: {pid: {cpu, rss, processes}}`), `fps`, `frame_ms`, `ipc_rate`, `channels: {channel: pid}`, and `history: {metric: [values]}` |
 
 The synthetic input methods exist for automation and tests (the headless backend has no input devices).
+
+**Sound** (provided by `neontv-sound`, see [section 9](#9-sound-service))
+
+| Method | Params | Result |
+|---|---|---|
+| `sound.play` | `cue` or `file`, `volume`? (× `audio.sfx.volume`), `pitch`? (playback speed) | `played`, `cue`, `file`, `audible`, or `reason` when nothing played |
+| `sound.state` | – | `output`, `output_error`, `audible`, `devices`, `sfx` (`enabled`, `pack`, `played`, `last`), `music` (`enabled`, `scene`, `track`, `volume`, `ducked`, `error`), `visualizer` (`enabled`, `active`, `capturing`, `error`) |
+| `sound.cues` | – | `pack`, `cues: {cue: file}`, `tracks: {scene: file}`, `available: [{cue, when}]` |
+| `sound.visualizer` | `active` (default `true`) | the visualiser state; `true` leases capture for 5 s (renew to keep it), `false` stops it |
+
+**Store** (provided by `neontv-store` while the Store runs, see [8.6](#86-the-store-app))
+
+| Method | Params | Result (all return the Store state) |
+|---|---|---|
+| `store.state` | – | `connected`, `tab`, `query`, `category`, `categories`, `loading`, `status`, `results`, `packages: [{id, installed, update_to, busy}]`, `updates`, `details`, `review_open`, `confirm_remove`, `jobs` |
+| `store.search` | `query`, `category`? | searches (an empty query searches the category's first keyword) |
+| `store.tab` | `tab`: `discover`\|`installed`\|`updates`\|`activity` | switches tab |
+| `store.open` / `store.close` | `id` / – | opens or closes the details panel |
+| `store.install` / `store.remove` | `id` | as clicking the button: AUR packages show their PKGBUILD first, removal asks first |
+| `store.accept_review` | `id` | installs an AUR package after its PKGBUILD was shown |
 
 ## 8. Package engine (Homebrew Store)
 
@@ -1082,7 +1157,40 @@ Changes run as jobs, **one at a time**, because every system package manager hol
 
 `dry_run: true` returns the exact command lines without running anything.
 
-## 9. neontvctl
+### 8.6 The Store app
+
+`neontv-store` is the Homebrew Store channel: a Slint app that the Store channel starts (`exec = ["neontv-store"]`, `app_id = "org.neontv.Store"`), so it opens full screen from its tile, and in Store mode from `grid.home`.
+
+* **Discover**: type and press Enter to search every backend at once (`store.search_limit` results). The category chips (`store.categories`) filter results; with nothing typed, a category searches its first keyword.
+* **Installed**, **Updates** (with a count badge and *Update everything*) and **Activity** (every job with its state, message and progress, and *Cancel* while it is queued or running).
+* **Cards** show the package's monogram and backend, version, description and category, with *Install*, *Update* or *Remove*. While a job changes a package its card shows the job's progress and message; queued jobs wait visibly.
+* **Details** (click a card): description, repository, maintainer, votes, dependencies, licence and the backend's other fields. AUR packages open on their PKGBUILD when `store.aur.require_review` is on, and only *I have read it — build and install* starts the build. With `store.confirm_remove`, removal asks first.
+* Colours and fonts come from the active theme pack (`theme.overrides` included) and change live with it.
+* `neontv-store --search TEXT` searches on start. The `store` namespace drives every action for scripts, hotkeys and tests.
+
+## 9. Sound service
+
+`neontv-sound` plays the shell's sounds. It joins the bus like the compositor (normally started by [autostart](#410-autostart)), provides the `sound` namespace and follows the configuration live.
+
+**Cues.** Files come from `audio.sfx.cues`, else the sound pack (`audio.sfx.pack`: `theme` = the active theme pack, or another pack's name), else the built-in pack. Repeated cues get `audio.sfx.pitch_variation`; cues of one kind closer than 45 ms are dropped.
+
+| Cue | Played when |
+|---|---|
+| `startup` | the service starts with the session |
+| `tile_hover` | `grid.hover`: the pointer or selection moves onto a tile or button |
+| `tile_select` | `channel.opened` |
+| `back` | `channel.closed` |
+| `page_flip` | `grid.page` |
+| `mode_switch` | `mode.changed` |
+| `install_done` / `error` | `pkg.job.finished` succeeded / failed (not for cancelled jobs) |
+
+**Music.** Each scene (`grid`, `store`, `settings`, `files`) loops `audio.bgm.tracks.<scene>`, else the pack's `[music]` track (the built-in pack has none). Opening the Store, Options or Storage channel switches scene with an `audio.bgm.fade_ms` cross-fade; opening an app channel fades the music out when `audio.bgm.duck_in_channels` is on and pauses it, and returning to the grid brings it back. In Store mode the home scene is `store`.
+
+**Visualiser.** While the compositor shows the Audio Visualizer (tile or channel) it renews a lease (`sound.visualizer`). The service then runs `audio.visualizer.command` — by default `parec` on the default sink's monitor, which works with PulseAudio and PipeWire (pipewire-pulse) — reads signed 16-bit mono PCM at `audio.visualizer.rate`, computes `audio.visualizer.bands` log-spaced bands (50 Hz–9 kHz, Hann-windowed FFT, fast attack and slow decay) and publishes them as `sound.spectrum` events at `audio.visualizer.fps`. Capture stops 5 s after the last renewal. A missing command is reported in `sound.state` and retried every 10 s, or at once when the settings change.
+
+**Output.** `audio.output_device` is `default` or part of a device name; the device opens again when it changes. Without a usable device (or with `--silent`) everything still runs and `sound.state` reports what would have played.
+
+## 10. neontvctl
 
 ```
 neontvctl [--socket PATH] [--json] <command>
@@ -1094,8 +1202,9 @@ config reset [PATH] [--mode-scope] | reload | save [PATH...]
 config dump [--layer L] [--format json|toml|annotated]
 config keys [PREFIX] | schema | files | diagnostics
 mode get | list | set NAME | cycle [--reverse]
-theme get | set PACK [--persist]
-icon-pack get | set PACK [--persist]                 # alias: icons
+theme get | list | set PACK [--persist] | install PATH [--activate]
+icon-pack get | list | set PACK [--persist] | install PATH [--activate]   # alias: icons
+telemetry [--watch] [--history]                      # needs the compositor
 pkg backends | categories
 pkg search QUERY... [--backend ID]... [--limit N]
 pkg info ID | review ID | installed [--backend ID] | updates [--backend ID]
@@ -1115,7 +1224,9 @@ Examples:
 ```bash
 neontvctl config set theme.overrides.accent '#00e5ff'
 neontvctl config set grid.columns 5 --mode-scope       # only in the current mode
-neontvctl icon-pack set crt-glow --persist
+neontvctl theme install ./my-theme.tar.zst --activate
+neontvctl icon-pack set neon-default --persist
+neontvctl telemetry --watch                            # in the advanced mode
 neontvctl subscribe config.changed --path grid
 neontvctl pkg search dolphin emulator
 neontvctl pkg install aur:dolphin-emu-git              # shows the PKGBUILD, asks first
@@ -1123,25 +1234,24 @@ neontvctl call events.emit '{"topic":"my.script.done","data":{"ok":true}}'
 echo 'mode.cycle {"delta":1}' | neontvctl raw
 ```
 
-## 10. Theme pack format
+## 11. Theme pack format
 
-> Specification for the Phase 3 theme engine. Selecting a pack (`theme.pack`, `neontvctl theme set`) and the `theme.changed` event work today.
+A theme pack is a directory found in the first of `$XDG_CONFIG_HOME/neontv/themes/`, `$XDG_DATA_HOME/neontv/themes/`, `/usr/local/share/neontv/themes/`, `/usr/share/neontv/themes/`, and finally the built-in packs compiled into NeonTV (`neon-default`). The directory name is the pack id used by `theme.pack`. `neontvctl theme install PATH [--activate]` installs a directory or a `.tar`, `.tar.gz`/`.tgz` or `.tar.zst`/`.tzst` archive of one into `$XDG_DATA_HOME/neontv/themes/` (links in archives are skipped, sizes are capped, and a pack that does not load is rejected).
 
-A theme pack is a directory, or a `.tar.gz`/`.tar.zst` archive of one, found in the first of:
-`$XDG_CONFIG_HOME/neontv/themes/`, `$XDG_DATA_HOME/neontv/themes/`, `/usr/local/share/neontv/themes/`, `/usr/share/neontv/themes/`.
+The built-in `neon-default` pack is original NeonTV art: a violet perspective-grid background with drifting cyan particles, procedurally drawn frames, an angular pointer and synthesised interface sounds. Copy it from `/usr/share/neontv/themes/neon-default` (after `make install`) as a starting point.
 
 ```
 <pack>/
 ├── theme.toml          # or theme.xml (same structure)
-├── preview.png         # 16:9 preview shown in Options
+├── preview.png         # 16:9 preview for the Options channel (Phase 4)
 ├── frames/             # channel tile frames (SVG or PNG, nine-slice)
 ├── buttons/            # corner buttons, page arrows, back button
-├── backgrounds/        # images, sprite sheets, GLSL fragment shaders
+├── backgrounds/        # images and sprite sheets (GLSL shaders: Phase 4)
 ├── cursor/             # pointer images (optionally per state)
 ├── sounds/             # interface cues (OGG/FLAC/WAV)
 ├── music/              # background loops per scene
 ├── fonts/              # TTF/OTF registered at load time
-└── icons/              # optional bundled icon pack (section 10)
+└── icons/              # optional bundled icon pack (section 12)
 ```
 
 ```toml
@@ -1174,10 +1284,11 @@ progress_track = "#2a2545"
 selection = "#ff2bd655"
 cursor = "#ffffff"
 
-[fonts]                          # family names, or files in fonts/
-ui = "fonts/Exo2-Regular.ttf"
+[fonts]                          # family lists, or files in fonts/ (registered on load);
+ui = "fonts/Exo2-Regular.ttf"    # roles left out use Inter, then DejaVu Sans, then sans-serif
 title = "fonts/Exo2-Bold.ttf"
-label = "fonts/Exo2-SemiBold.ttf"
+label = "Exo 2, Inter, sans-serif"
+mono = "JetBrains Mono, DejaVu Sans Mono, monospace"
 
 [frame]
 image = "frames/tile.svg"
@@ -1193,10 +1304,16 @@ page_next = "buttons/next.svg"
 back = "buttons/back.svg"
 
 [background]
-kind = "shader"                  # color | image | sprite | shader
+kind = "image"                   # color | image | sprite | shader (Phase 4; shows `image` until then)
+image = "backgrounds/grid.svg"   # cover-fitted to the output
 shader = "backgrounds/grid.frag"
-image = "backgrounds/grid.png"   # also the fallback when shaders are unavailable
-sprite = { sheet = "backgrounds/stars.png", frames = 24, fps = 12 }
+sprite = { sheet = "backgrounds/stars.png", frames = 24, fps = 12 }   # frames side by side
+
+[background.particles]           # soft drifting lights over the background (optional)
+count = 14                       # up to 64
+color = "accent_alt"             # a palette token or a colour
+size = 160                       # logical pixels
+speed = 0.35                     # times theme.background.speed
 
 [cursor]
 pointer = "cursor/pointer.svg"
@@ -1210,6 +1327,7 @@ back = "sounds/back.ogg"
 page_flip = "sounds/page.ogg"
 error = "sounds/error.ogg"
 install_done = "sounds/done.ogg"
+mode_switch = "sounds/mode.ogg"
 
 [music]                          # scene → loop; audio.bgm.tracks overrides these
 grid = "music/grid.ogg"
@@ -1218,15 +1336,27 @@ settings = "music/settings.ogg"
 files = "music/files.ogg"
 ```
 
-**Shaders** are GLSL ES fragment shaders run by the compositor's GLES renderer. They get the uniforms `u_time` (seconds), `u_resolution` (pixels), `u_pointer` (pixels), `u_speed` (`theme.background.speed`), `u_accent`, `u_background` and `u_text` (RGBA from the palette). A shader that fails to compile falls back to `background.image`, then to the palette background, and the compile log is reported in a `config.error` event.
+**Frames.** With `theme.frame.style = "theme"` and a `frame.image`, tiles use the image as a nine-slice (`slice` insets in source pixels; corners keep their size, edges and centre stretch); `hover_image` is cross-faded in on hover. Without an image, or with `style = "plain"`, frames are drawn from `theme.frame.width` and `radius` in `tile_frame` (hover: `accent`); `style = "none"` draws none. The hover glow uses `frame.glow` with `theme.frame.glow_radius` and `glow_intensity`.
 
-**XML form.** `theme.xml` has the same structure: each table is an element and each key an attribute or child element, for example `<theme name="…" variant="dark"><palette accent="#ff2bd6" …/><frame image="frames/tile.svg" slice="24 24 24 24"/></theme>`.
+**Buttons.** `[buttons]` images (`options`, `storage`, `page_prev`, `page_next`, `back`) replace the drawn corner buttons, page arrows and back button; they are fitted into the button's area and grow slightly on hover.
 
-**Hot swap.** When `theme.pack` changes, every component reloads the pack, invalidates textures and sounds by content hash, and re-renders. Nothing restarts. A pack that fails validation is rejected, and the previous pack stays active.
+**Shaders** (Phase 4) will be GLSL ES fragment shaders run by the compositor's GLES renderer, with the uniforms `u_time` (seconds), `u_resolution` (pixels), `u_pointer` (pixels), `u_speed` (`theme.background.speed`), `u_accent`, `u_background` and `u_text` (RGBA from the palette). Until then `kind = "shader"` shows `background.image`.
 
-## 11. Icon pack format
+**Validation.** Missing referenced files, a malformed `frame.slice`, a sprite without frames or an unknown `background.kind` are reported as `warnings` by `theme.list` and `theme.install`; the pack still loads and the missing pieces fall back (built-in palette values, drawn frames, the built-in sounds). A pack without a readable `theme.toml` or `theme.xml` is rejected, and `theme.set` refuses packs that are not installed.
 
-> Specification for the Phase 3 asset engine. Selecting a pack (`icons.pack`, `neontvctl icon-pack set`) and the `icons.changed` event work today.
+**XML form.** `theme.xml` has the same structure: the root element's attributes are the `[theme]` table, each child element is a table with its attributes as keys, numbers and booleans are typed, and space-separated numbers become lists. Palette entries may also be written `<color token="accent" value="#ff2bd6"/>`:
+
+```xml
+<theme name="Sunset" variant="dark">
+  <palette background="#1a0b12" accent="#ffb020"/>
+  <frame image="frames/tile.svg" slice="24 24 24 24"/>
+  <background kind="image" image="backgrounds/sun.svg"/>
+</theme>
+```
+
+**Hot swap.** When `theme.pack` or `theme.overrides` change, the compositor reloads the pack and its textures, the Store recolours, and the sound service picks up the new cues and music, all live. Re-installing the active pack reloads it.
+
+## 12. Icon pack format
 
 Packs are searched in `icons.search_paths`, which by default covers NeonTV's own directories and then the freedesktop icon directories. A freedesktop icon theme (with an `index.theme`) is also accepted as a pack.
 
@@ -1255,13 +1385,15 @@ Contexts: `apps`, `actions`, `categories`, `devices`, `mimetypes`, `places`, `st
 
 **Lookup order:** `icons.overrides` (a name or file path), then the active pack, then its `inherits`, then `icons.fallback`, then a built-in placeholder. Within a pack the order is: exact size at the output scale, the next larger raster, scalable SVG, the next smaller raster. `icons.prefer` breaks ties between SVG and PNG.
 
-**Hot swap.** Rasterised icons are cached per `(pack, name, size, scale, file hash)` within `icons.cache_budget_mb`. `icons.changed` makes every component drop its entries for the old pack and redraw, so newly copied icons show up without a restart. Installing a pack is copying its directory, or unpacking its tarball, into a search path. `neontvctl icon-pack install <archive>` is planned for Phase 3.
+The built-in `neon-default` pack provides every shell glyph and inherits `hicolor` for applications. Application channels use the window's `app_id` as the icon name; reverse-DNS ids also try their last component (`org.gnome.Nautilus` becomes `nautilus`), then the channel kind's glyph.
 
-## 12. Roadmap
+**Hot swap.** Rasterised icons are cached per pack, name, size and tint within `icons.cache_budget_mb`; changing `icons.*` flushes the cache and the shell redraws with the new pack. `neontvctl icon-pack install DIR|ARCHIVE [--activate]` installs into `$XDG_DATA_HOME/neontv/icons/`; copying a pack into a search path by hand works too.
+
+## 13. Roadmap
 
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Core daemon, IPC, hot-reloading configuration, mode profiles, package engine (pacman, AUR via paru/yay, apt, Flatpak), `neontvctl` | **done** |
 | 2 | Wayland compositor (smithay; udev/DRM, winit and headless backends), channel grid with live previews, window routing, focus mode and overlays, hotkey engine, layer-shell, dmabuf, X11 apps through xwayland-satellite | **done** |
-| 3 | Channel grid visuals (labels, clock, icons, frames, telemetry graphs), Homebrew Store channel (Slint), theme engine and asset engine (resvg, tiny-skia, cosmic-text, GLSL backgrounds, sound cues) with hot swap, gamepad pointer | next |
-| 4 | Options channel (pages 1/2/3), Storage channel (file manager), polkit agent, session launcher, `PKGBUILD`, `wayland-sessions` entry, multiple monitors, session lock, screencopy, popup grabs | planned |
+| 3 | Asset engine (resvg, tiny-skia, cosmic-text) with theme and icon packs, pack install and live swapping; textured grid with labels, clock, frames, glows, icons, particles and the theme pointer; Bare Bones console; telemetry (System Monitor tile and dashboard, Advanced/Expert overlays); sound service with cues, music and the audio visualiser; gamepad pointer; session autostart; Homebrew Store channel (Slint) | **done** |
+| 4 | Options channel (pages 1/2/3), Storage channel (file manager), GLSL shader backgrounds, polkit agent, session launcher, `PKGBUILD`, `wayland-sessions` entry, multiple monitors, session lock, screencopy, popup grabs | next |

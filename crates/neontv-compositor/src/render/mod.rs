@@ -760,6 +760,21 @@ where
                 continue;
             }
             let h = b.highlight.clamp(0.0, 1.0);
+            // A theme may draw its own buttons.
+            let themed = match b.target {
+                Target::CornerLeft => Some("options"),
+                Target::CornerRight => Some("storage"),
+                Target::PagePrev => Some("page_prev"),
+                Target::PageNext => Some("page_next"),
+                _ => None,
+            }
+            .and_then(|name| assets.button(name, px(b.rect.w, scale), px(b.rect.h, scale)));
+            if let Some(img) = themed {
+                let (w, ih) = sc.natural(&img);
+                let grow = 1.0 + 0.08 * h;
+                sc.image(&format!("{key}/themed"), &img, centered(b.rect, w * grow, ih * grow), (0.8 + 0.2 * h) * ga);
+                continue;
+            }
             match b.target {
                 Target::CornerLeft | Target::CornerRight => {
                     let left = b.target == Target::CornerLeft;
@@ -960,6 +975,9 @@ where
         let a = 0.35 + 0.65 * h;
         if bare {
             sc.outline("back", b.rect, 1.0, with_alpha(cfg.barebones.outline_color.to_f32(), a));
+        } else if let Some(img) = assets.button("back", px(b.rect.w, scale), px(b.rect.h, scale)) {
+            let (w, ih) = sc.natural(&img);
+            sc.image("back/themed", &img, centered(b.rect, w, ih), a);
         } else {
             let d = px(b.rect.w.min(b.rect.h), scale);
             let m = 1.0 / scale;

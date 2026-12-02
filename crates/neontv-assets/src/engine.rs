@@ -417,6 +417,17 @@ impl AssetEngine {
         self.cached(key, |_| draw::spectrum(&values, w as f32, h as f32, low, high))
     }
 
+    /// The theme's image for a shell button (`[buttons]`: `options`,
+    /// `storage`, `page_prev`, `page_next`, `back`), fitted into `w`×`h`.
+    pub fn button(&mut self, name: &str, w: u32, h: u32) -> Option<Raster> {
+        let rel = self.theme.manifest.buttons.get(name)?.clone();
+        let path = self.theme.file(&rel)?;
+        let key = hash_of(("button", self.generation, name, w, h));
+        self.cached(key, |_| {
+            raster::load(&path, w, h, Fit::Contain).map_err(|e| tracing::warn!("button {name}: {e}")).ok()
+        })
+    }
+
     /// An image file (SVG or raster) at `w`×`h`. Relative paths resolve in
     /// the active theme pack; `~` and `$VARS` are expanded.
     pub fn image(&mut self, path: &str, w: u32, h: u32, fit: Fit) -> Option<Raster> {

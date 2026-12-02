@@ -690,10 +690,10 @@ impl Neon {
         Ok(pid)
     }
 
-    /// Start a program in the session environment. `log` keeps its stderr
-    /// (for session services); otherwise output is discarded. The caller
-    /// reaps the child.
-    pub fn spawn_child(&mut self, argv: &[String], log: bool) -> std::io::Result<std::process::Child> {
+    /// Start a program in the session environment. A `service` keeps its
+    /// stderr (the session log) and is terminated if the compositor dies;
+    /// other programs' output is discarded. The caller reaps the child.
+    pub fn spawn_child(&mut self, argv: &[String], service: bool) -> std::io::Result<std::process::Child> {
         use std::os::unix::process::CommandExt;
         let (prog, args) =
             argv.split_first().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "empty command"))?;
@@ -703,8 +703,17 @@ impl Neon {
             .env("WAYLAND_DISPLAY", &self.socket_name)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
-            .stderr(if log { std::process::Stdio::inherit() } else { std::process::Stdio::null() })
+            .stderr(if service { std::process::Stdio::inherit() } else { std::process::Stdio::null() })
             .process_group(0);
+        if service {
+            // SAFETY: prctl is async-signal-safe and touches no shared state.
+            unsafe {
+                cmd.pre_exec(|| {
+                    libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                    Ok(())
+                });
+            }
+        }
         if let Some(n) = self.xwayland_display {
             cmd.env("DISPLAY", format!(":{n}"));
         }

@@ -2,7 +2,7 @@
 
 **A channel-grid desktop environment for Linux.** Your apps, windows and system tools live on a 4×3 grid of animated 16:9 channel tiles with live previews. A built-in Homebrew Store installs from the Arch repos, the AUR, Flatpak or apt. Everything is configurable, and every change applies live without a restart.
 
-> Phases 1 and 2 of 4 are complete: the core daemon, live configuration, IPC, package engine and CLI, plus the Wayland compositor with the channel grid. The polished visuals (labels, icons, textured frames, theme packs, sounds) and the Store/Options/Storage channels come next. See the [roadmap](DOCS.md#12-roadmap).
+> Phases 1–3 of 4 are complete: the core daemon, live configuration, IPC, package engine and CLI; the Wayland compositor with the channel grid; and the themed shell with theme and icon packs, telemetry, sounds, the gamepad pointer and the Homebrew Store. The Options and Storage channels and the session packaging come next. See the [roadmap](DOCS.md#13-roadmap).
 
 ## What works today
 
@@ -12,6 +12,12 @@
 * **Package engine**: pacman, AUR (RPC search plus paru/yay builds with a mandatory PKGBUILD review), apt and Flatpak, behind one API with queued jobs and parsed progress.
 * **`neontvctl`**: get and set any key, switch modes, swap theme and icon packs, search and install packages, watch events, or open a raw JSON-RPC console.
 * **`neontv-compositor`**: a Wayland compositor (smithay) that routes every window into a channel and draws the 4×3 grid of 16:9 tiles with live, scaled previews. A channel opens by zooming its tile to full screen; pages slide; tiles react to hover with spring motion. It also handles keyboard navigation, hotkeys (with chords and per-mode bindings) and dialogs as overlays, plus layer-shell bars and X11 apps through xwayland-satellite. It runs on a real session (DRM/KMS), nested in another desktop, or headless for tests and screenshots, and every grid and theme setting applies live.
+* **Themed shell**: rounded nine-slice tile frames with hover glow, icons from icon packs, tile labels, a clock, Options/Storage corner buttons, a theme background with drifting particles and a themed pointer. Theme packs (TOML or XML: palette, fonts, frames, buttons, backgrounds, cursor, sounds, music) and icon packs install with one command and swap live. NeonTV ships its own original `neon-default` pack.
+* **Telemetry**: the System Monitor tile graphs CPU and memory and opens into a full dashboard (cores, GPU, temperatures, network, disk). The Advanced and Expert modes add per-app CPU/memory strips on tiles and a row of metric chips with frame time, IPC rate and FPS.
+* **Bare Bones console**: a TTY-style overlay with the live bus traffic and a prompt that runs any IPC method.
+* **`neontv-sound`**: interface sounds for hover, open, back, page flips, mode switches and package jobs, per-scene background music with cross-fades and ducking, and the Audio Visualizer's live spectrum of whatever the system plays.
+* **Gamepads** drive the pointer (deadzone, response curve, scroll stick, remappable buttons).
+* **`neontv-store`**, the Homebrew Store channel: search the repos, the AUR and Flathub, browse by category, read an AUR package's PKGBUILD before it builds, and install, update or remove with live progress. It follows the theme live.
 
 ## Quick start
 
@@ -23,15 +29,19 @@ alias ntv=./target/release/neontvctl
 ntv mode list
 ntv config set grid.columns 5            # applies instantly
 ntv mode set expert                      # telemetry, IPC monitor, FPS overlay
-ntv icon-pack set crt-glow
+ntv theme list
+ntv theme install ./my-theme.tar.zst --activate   # swaps live
+ntv config set theme.overrides.accent '#00e5ff'
+ntv telemetry --watch
 ntv subscribe config.changed mode        # watch changes from another terminal
 ntv pkg search dolphin emulator
 ntv pkg install aur:dolphin-emu          # shows the PKGBUILD first
 ntv config save                          # write live changes to ~/.config/neontv/neontv.toml
 
 # The compositor: nested in your current desktop, or from a TTY with --backend udev
-./target/release/neontv-compositor --backend winit --exec foot
-ntv call channel.open '{"channel": "terminal"}'
+# (it starts neontv-sound itself; put target/release on PATH so channels find neontv-store)
+PATH=$PWD/target/release:$PATH ./target/release/neontv-compositor --backend winit --exec foot
+ntv call channel.open '{"channel": "store"}'
 ntv call grid.home
 ```
 
@@ -47,7 +57,11 @@ crates/
   neontv-pkg       pacman / AUR / apt / Flatpak backends, progress parsing, job runner
   neontv-daemon    neontvd
   neontv-grid      channel grid model: layout, routing, navigation, zoom, easing (no Wayland)
+  neontv-assets    theme and icon packs, rasterising, text, the asset engine (+ built-in pack)
+  neontv-telemetry /proc and /sys sampling
   neontv-compositor  the Wayland compositor (smithay): udev, winit and headless backends
+  neontv-sound     sound effects, music, visualiser feed
+  neontv-store     the Homebrew Store channel (Slint)
   neontvctl        CLI
 data/neontv.toml   annotated default configuration (generated)
 DOCS.md            full reference: config keys, IPC methods and events, theme and icon pack formats
@@ -55,7 +69,9 @@ DOCS.md            full reference: config keys, IPC methods and events, theme an
 
 ## Documentation
 
-[DOCS.md](DOCS.md) covers the architecture, the configuration engine, every configuration key, the IPC protocol with every method and event, the package engine, `neontvctl`, and the theme and icon pack formats.
+[DOCS.md](DOCS.md) covers the architecture, the compositor and shell, the configuration engine, every configuration key, the IPC protocol with every method and event, the package engine and Store, the sound service, `neontvctl`, and the theme and icon pack formats.
+
+Building needs Rust 1.89 (1.95 for `neontv-store`) and the system libraries listed in [DOCS.md §3](DOCS.md#3-building-and-running).
 
 ## License
 

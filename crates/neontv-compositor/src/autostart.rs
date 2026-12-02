@@ -1,7 +1,10 @@
 //! `session.autostart`: programs started with the session (after their
-//! delay) and supervised according to their restart policy. Entries added
-//! to the configuration later start right away; removed entries are no
-//! longer supervised but keep running.
+//! delay) and supervised according to their restart policy. Nothing starts
+//! until the configuration from neontvd has arrived (or, without neontvd,
+//! after a short grace period), so the local defaults never start programs
+//! the user's configuration does not list. Entries added later start right
+//! away; removed entries are stopped, and so is everything when the
+//! compositor exits.
 
 use crate::state::Neon;
 use neontv_config::schema::{Autostart as Spec, Restart};
@@ -25,9 +28,36 @@ struct Entry {
     starts: VecDeque<Instant>,
 }
 
+/// How long to wait for neontvd's configuration before using the local one.
+const GRACE: Duration = Duration::from_secs(3);
+
 #[derive(Debug, Default)]
 pub struct Supervisor {
     entries: Vec<Entry>,
+    armed: bool,
+}
+
+/// Ask a child to stop (SIGTERM) and reap it in the background.
+fn stop(mut child: Child) {
+    if matches!(child.try_wait(), Ok(None)) {
+        // SAFETY: plain kill(2) on a pid we spawned and have not reaped.
+        unsafe {
+            libc::kill(child.id() as libc::pid_t, libc::SIGTERM);
+        }
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+}
+
+impl Drop for Supervisor {
+    fn drop(&mut self) {
+        for e in &mut self.entries {
+            if let Some(c) = e.child.take() {
+                stop(c);
+            }
+        }
+    }
 }
 
 impl Supervisor {
@@ -54,8 +84,25 @@ impl Supervisor {
                 }),
             }
         }
-        for e in old {
-            tracing::info!("autostart {:?} removed from the configuration; no longer supervised", e.spec.name);
+        for mut e in old {
+            tracing::info!("autostart {:?} removed from the configuration; stopping it", e.spec.name);
+            if let Some(c) = e.child.take() {
+                stop(c);
+            }
+        }
+    }
+
+    /// Start counting delays: the real configuration is in.
+    pub fn arm(&mut self) {
+        if self.armed {
+            return;
+        }
+        self.armed = true;
+        let now = Instant::now();
+        for e in &mut self.entries {
+            if e.due.is_some() {
+                e.due = Some(now + Duration::from_millis(u64::from(e.spec.delay_ms)));
+            }
         }
     }
 
@@ -90,6 +137,13 @@ pub fn start(handle: &LoopHandle<'static, Neon>) -> anyhow::Result<()> {
 
 impl Neon {
     pub fn tick_autostart(&mut self) {
+        if !self.autostart.armed {
+            if self.ipc.socket_path().is_none() || self.start.elapsed() >= GRACE {
+                self.autostart.arm();
+            } else {
+                return;
+            }
+        }
         let now = Instant::now();
         let mut to_start = Vec::new();
         for (i, e) in self.autostart.entries.iter_mut().enumerate() {
@@ -164,5 +218,7 @@ mod tests {
         assert!(s.entries[0].due.is_none(), "kept entries are not restarted");
         let j = s.to_json();
         assert_eq!(j[1]["pending"], true);
+        s.arm();
+        assert!(s.armed);
     }
 }

@@ -341,7 +341,7 @@ choice! {
 
 section! {
     pub struct Frame {
-        /// Channel frame artwork: `theme` (from the pack), `plain`, `glow`, `scanline` or `none`.
+        /// Channel frame artwork: `theme` (the pack's frame image, drawn from `width`/`radius` when it has none), `plain` (always drawn) or `none`.
         #[default = "theme"]
         pub style: String,
         /// Border width in logical pixels.

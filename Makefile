@@ -40,6 +40,11 @@ install:
 	install -d $(BINDIR) $(DATADIR) $(DOCDIR)
 	for b in $(BINS); do install -m755 $(TARGET)/$$b $(BINDIR)/$$b; done
 	install -m644 data/neontv.toml $(DATADIR)/neontv.toml.example
+	# The built-in packs are compiled in; installing them too makes them
+	# easy to copy as a starting point for your own.
+	install -d $(DATADIR)/themes $(DATADIR)/icons
+	cp -r crates/neontv-assets/builtin/themes/. $(DATADIR)/themes/
+	cp -r crates/neontv-assets/builtin/icons/. $(DATADIR)/icons/
 	install -m644 DOCS.md README.md $(DOCDIR)/
 
 uninstall:

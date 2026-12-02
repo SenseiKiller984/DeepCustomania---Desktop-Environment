@@ -3,7 +3,7 @@ name = "neontv-store"
 description = "NeonTV Homebrew Store: browse, install, update and remove packages from the repos, the AUR and Flatpak"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+rust-version = "1.95"  # Slint 1.19 needs 1.95; the rest of the workspace builds on 1.89
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
@@ -30,6 +30,7 @@ slint = { version = "1.19", default-features = false, features = ["std", "compat
 
 [dev-dependencies]
 neontv-daemon = { workspace = true, features = ["fake-backend"] }
+png.workspace = true
 tempfile.workspace = true
 
 [lints]

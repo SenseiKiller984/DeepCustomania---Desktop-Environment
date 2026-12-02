@@ -3324,6 +3324,7 @@ dependencies = [
  "neontv-config",
  "neontv-daemon",
  "neontv-ipc",
+ "png",
  "serde",
  "serde_json",
  "slint",

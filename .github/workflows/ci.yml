@@ -16,7 +16,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libudev-dev libinput-dev libseat-dev libgbm-dev \
-            libdrm-dev libxkbcommon-dev libwayland-dev libpixman-1-dev weston
+            libdrm-dev libxkbcommon-dev libwayland-dev libpixman-1-dev libasound2-dev libfontconfig-dev \
+            fonts-inter fonts-dejavu-core weston
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -27,7 +28,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --locked
-      - name: MSRV build (1.88)
+      - name: MSRV build (1.89; the Store app needs 1.95 for Slint)
         run: |
-          rustup toolchain install 1.88 --profile minimal
-          cargo +1.88 build --workspace --locked
+          rustup toolchain install 1.89 --profile minimal
+          cargo +1.89 build --workspace --exclude neontv-store --locked
