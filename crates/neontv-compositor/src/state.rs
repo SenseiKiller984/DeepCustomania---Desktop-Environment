@@ -129,6 +129,9 @@ pub struct Neon {
     pub gamepad: crate::gamepad::Gamepad,
     /// `session.autostart` programs.
     pub autostart: crate::autostart::Supervisor,
+    /// Session lock, idle, activation, constraints and other protocols.
+    pub protocols: crate::protocols::Protocols,
+    pub screencopy: crate::screencopy::Screencopy,
     pub ipc: Ipc,
     pub xwayland_display: Option<u32>,
     /// Something changed; the backend should render.
@@ -167,6 +170,8 @@ impl Neon {
         let mut seat_state = SeatState::new();
         let data_device_state = DataDeviceState::new::<Self>(dh);
         let primary_selection_state = PrimarySelectionState::new::<Self>(dh);
+        let protocols = crate::protocols::Protocols::new(dh, loop_handle.clone(), &primary_selection_state);
+        let screencopy = crate::screencopy::Screencopy::new(dh);
         let viewporter_state = ViewporterState::new::<Self>(dh);
         let mut seat: Seat<Self> = seat_state.new_wl_seat(dh, "seat0");
         let kb = &cfg.input.keyboard;
@@ -235,6 +240,8 @@ impl Neon {
             visualizer_lease_ms: f64::NEG_INFINITY,
             gamepad: crate::gamepad::Gamepad::default(),
             autostart: crate::autostart::Supervisor::default(),
+            protocols,
+            screencopy,
             ipc,
             xwayland_display: None,
             dirty: true,
@@ -252,6 +259,9 @@ impl Neon {
         self.grid.resize(&self.cfg, f64::from(size.w), f64::from(size.h));
         for e in self.windows.values() {
             use smithay::desktop::space::SpaceElement;
+            if let Some(old) = self.output.as_ref().filter(|o| **o != output) {
+                e.window.output_leave(old);
+            }
             e.window.output_enter(&output, e.window.geometry());
         }
         self.output = Some(output);
@@ -265,6 +275,13 @@ impl Neon {
     }
 
     // ───────────────────────────── windows ─────────────────────────────
+
+    /// Bring a window to the front: open its channel with it on top.
+    pub fn activate_window(&mut self, id: WindowId) -> Result<(), String> {
+        let ch = self.windows.get(&id).and_then(|e| e.channel.clone()).ok_or_else(|| format!("no window {}", id.0))?;
+        self.grid.channels.raise(id);
+        self.open_channel(&ch)
+    }
 
     pub fn window_id_for_surface(&self, surface: &WlSurface) -> Option<WindowId> {
         self.windows
@@ -322,6 +339,7 @@ impl Neon {
                 entry.presentation = a.presentation;
                 tracing::info!(window = id.0, app_id = %info.app_id, channel = %a.channel, presentation = ?a.presentation, "window routed");
                 self.ipc.emit("window.opened", serde_json::json!({"window": id.0, "app_id": info.app_id, "title": info.title, "channel": a.channel, "created_channel": a.created}));
+                self.publish_toplevel(id);
                 // A new window of the focused channel (or of a channel that is
                 // waiting for its app to start) takes focus.
                 let opening = matches!(self.grid.view(), View::Focus(c) if *c == a.channel);
@@ -357,6 +375,7 @@ impl Neon {
     pub fn remove_toplevel(&mut self, surface: &ToplevelSurface) {
         let Some(id) = self.window_id_for_surface(surface.wl_surface()) else { return };
         self.windows.remove(&id);
+        self.retire_toplevel(id);
         if let Some(r) = self.grid.channels.remove_window(id) {
             self.ipc.emit(
                 "window.closed",
@@ -506,6 +525,10 @@ impl Neon {
 
     /// Topmost interactive surface under a point, with the surface origin.
     pub fn surface_under(&self, pos: Point<f64, Logical>) -> Option<(WlSurface, Point<f64, Logical>)> {
+        if self.locked() {
+            // Lock surfaces cover the output; nothing else gets input.
+            return self.lock_surface().map(|s| (s, Point::from((0.0, 0.0))));
+        }
         let output = self.output.as_ref()?;
         let map = layer_map_for_output(output);
         for layer in [WlrLayer::Overlay, WlrLayer::Top] {
@@ -538,6 +561,9 @@ impl Neon {
 
     /// The window that should have keyboard focus.
     fn wanted_focus(&self) -> Option<WlSurface> {
+        if self.locked() {
+            return self.lock_surface();
+        }
         if let Some(output) = &self.output {
             let map = layer_map_for_output(output);
             for layer in [WlrLayer::Overlay, WlrLayer::Top] {

@@ -237,12 +237,12 @@ section! {
         pub scale: f64,
         /// Rotation / flip.
         pub transform: Transform,
-        /// Place outputs left-to-right automatically; when false `x`/`y` are used.
+        /// Place outputs left-to-right automatically; when false `x`/`y` are used. Reserved for extended layouts: the other screens currently mirror the primary.
         #[default = true]
         pub auto_position: bool,
-        /// Layout x position in logical pixels.
+        /// Layout x position in logical pixels (reserved for extended layouts).
         pub x: i32,
-        /// Layout y position in logical pixels.
+        /// Layout y position in logical pixels (reserved for extended layouts).
         pub y: i32,
     }
 }
@@ -260,6 +260,8 @@ section! {
         pub vrr: Vrr,
         /// Per-output overrides keyed by connector name.
         pub outputs: BTreeMap<String, OutputConfig>,
+        /// Connector shown as the main screen (`HDMI-A-1`); empty picks the first connected one. The other screens mirror it, scaled to fit.
+        pub primary: String,
     }
 }
 

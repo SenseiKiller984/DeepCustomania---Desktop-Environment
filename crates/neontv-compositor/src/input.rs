@@ -36,8 +36,7 @@ impl Neon {
         match event {
             InputEvent::Keyboard { event } => self.key(event.key_code(), event.state(), event.time_msec()),
             InputEvent::PointerMotion { event } => {
-                let pos = self.pointer_location + event.delta();
-                self.pointer_motion_to(pos, event.time_msec());
+                self.pointer_relative(event.delta(), event.delta_unaccel(), event.time());
             }
             InputEvent::PointerMotionAbsolute { event } => {
                 let size = self.output_size();
@@ -53,6 +52,7 @@ impl Neon {
     }
 
     pub fn pointer_motion_to(&mut self, pos: Point<f64, Logical>, time: u32) {
+        self.activity();
         let size = self.output_size();
         let pos: Point<f64, Logical> =
             (pos.x.clamp(0.0, f64::from(size.w - 1).max(0.0)), pos.y.clamp(0.0, f64::from(size.h - 1).max(0.0))).into();
@@ -85,11 +85,12 @@ impl Neon {
     }
 
     pub fn pointer_button(&mut self, button: u32, state: ButtonState, time: u32) {
+        self.activity();
         let pointer = self.seat.get_pointer().expect("pointer");
         let serial = SERIAL_COUNTER.next_serial();
         let now = self.now();
         let pos = self.pointer_location;
-        if state == ButtonState::Pressed && !pointer.is_grabbed() {
+        if state == ButtonState::Pressed && !pointer.is_grabbed() && !self.locked() {
             let target = self.grid.target_at(neontv_grid::Point::new(pos.x, pos.y));
             let in_grid = matches!(self.grid.view(), View::Grid) || self.grid.zooming(now);
             if in_grid {
@@ -120,6 +121,7 @@ impl Neon {
     }
 
     fn pointer_axis<I: InputBackend>(&mut self, event: &I::PointerAxisEvent) {
+        self.activity();
         let source = event.source();
         let v = event
             .amount(Axis::Vertical)
@@ -128,7 +130,7 @@ impl Neon {
             .amount(Axis::Horizontal)
             .unwrap_or_else(|| event.amount_v120(Axis::Horizontal).unwrap_or(0.0) * 15.0 / 120.0);
         let now = self.now();
-        if matches!(self.grid.view(), View::Grid) {
+        if matches!(self.grid.view(), View::Grid) && !self.locked() {
             // Scrolling flips pages on the grid.
             let delta = if v.abs() >= h.abs() { v } else { h };
             if delta.abs() > 0.5 {
@@ -165,6 +167,7 @@ impl Neon {
     }
 
     pub fn key(&mut self, keycode: Keycode, state: KeyState, time: u32) {
+        self.activity();
         let keyboard = self.seat.get_keyboard().expect("keyboard");
         let client_focus = keyboard.current_focus().is_some();
         let serial = SERIAL_COUNTER.next_serial();
@@ -181,6 +184,14 @@ impl Neon {
             if let Some(n) = modified.strip_prefix("xf86switch_vt_").and_then(|n| n.parse::<i32>().ok()) {
                 neon.suppressed_keys.insert(code);
                 return FilterResult::Intercept(KeyAction::Vt(n));
+            }
+            // Locked: only the locker gets keys. Clients that inhibit
+            // shortcuts (games, VMs) get every key while focused.
+            {
+                use smithay::wayland::keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitorSeat;
+                if neon.locked() || neon.seat.keyboard_shortcuts_inhibited() {
+                    return FilterResult::Forward;
+                }
             }
             let syms: Vec<String> = handle.raw_syms().iter().map(|s| keysym_name(*s)).collect();
             let now = neon.now();

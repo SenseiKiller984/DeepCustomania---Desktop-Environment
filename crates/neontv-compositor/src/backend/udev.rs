@@ -1,9 +1,12 @@
-//! Real session backend: DRM/KMS output, libinput devices, libseat session.
+//! Real session backend: DRM/KMS outputs, libinput devices, libseat session.
 //!
-//! Phase 2 drives the first connected connector of the primary GPU (other
-//! connectors stay dark); multi-output layouts come later.
+//! Every connected, enabled connector of the primary GPU gets a CRTC. The
+//! primary screen (`display.primary`, else the first one found) carries the
+//! shell; the others mirror it, scaled to fit with bars on the short sides.
+//! Mode, scale and transform come from `display.outputs.<connector>`.
 
 use crate::backend::Backend;
+use crate::outputs;
 use crate::render;
 use crate::state::Neon;
 use smithay::backend::allocator::Fourcc;
@@ -14,7 +17,7 @@ use smithay::backend::drm::{DrmDevice, DrmDeviceFd, DrmEvent, DrmNode};
 use smithay::backend::egl::{EGLContext, EGLDisplay};
 use smithay::backend::input::InputEvent;
 use smithay::backend::libinput::{LibinputInputBackend, LibinputSessionInterface};
-use smithay::backend::renderer::gles::GlesRenderer;
+use smithay::backend::renderer::gles::{GlesRenderbuffer, GlesRenderer};
 use smithay::backend::renderer::{ImportDma, ImportMemWl};
 use smithay::backend::session::libseat::LibSeatSession;
 use smithay::backend::session::{Event as SessionEvent, Session};
@@ -25,6 +28,7 @@ use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use smithay::reexports::drm::control::{Device as ControlDevice, ModeTypeFlags, connector, crtc};
 use smithay::reexports::input::{self as libinput, Libinput};
 use smithay::reexports::rustix::fs::OFlags;
+use smithay::reexports::wayland_server::backend::GlobalId;
 use smithay::utils::{DeviceFd, Transform};
 use std::time::{Duration, Instant};
 
@@ -32,10 +36,17 @@ type GbmDrmCompositor = DrmCompositor<GbmAllocator<DrmDeviceFd>, GbmFramebufferE
 
 struct OutputSurface {
     connector: connector::Handle,
+    crtc: crtc::Handle,
+    name: String,
+    /// The mode index, transform and configured scale it was set up with.
+    applied: (usize, Transform, f64),
     output: Output,
+    global: GlobalId,
     compositor: GbmDrmCompositor,
     /// A frame is queued and waiting for vblank.
     pending: bool,
+    /// The scene changed while a frame was queued: draw again on vblank.
+    stale: bool,
 }
 
 pub struct UdevData {
@@ -45,7 +56,7 @@ pub struct UdevData {
     drm: DrmDevice,
     gbm: GbmDevice<DrmDeviceFd>,
     pub renderer: GlesRenderer,
-    surface: Option<OutputSurface>,
+    surfaces: Vec<OutputSurface>,
     active: bool,
 }
 
@@ -55,25 +66,46 @@ impl std::fmt::Debug for UdevData {
     }
 }
 
-/// Pick a connected connector and a free CRTC for it.
-fn find_output(drm: &DrmDevice) -> Option<(connector::Info, crtc::Handle)> {
+/// Connected connectors with modes, by connector name.
+fn connected(drm: &DrmDevice) -> Vec<(String, connector::Info)> {
+    let Ok(res) = drm.resource_handles() else { return Vec::new() };
+    res.connectors()
+        .iter()
+        .filter_map(|c| drm.get_connector(*c, true).ok())
+        .filter(|i| i.state() == connector::State::Connected && !i.modes().is_empty())
+        .map(|i| (format!("{}-{}", i.interface().as_str(), i.interface_id()), i))
+        .collect()
+}
+
+/// A CRTC that can drive `info` and is not in `used`.
+fn free_crtc(drm: &DrmDevice, info: &connector::Info, used: &[crtc::Handle]) -> Option<crtc::Handle> {
     let res = drm.resource_handles().ok()?;
-    for conn in res.connectors() {
-        let Ok(info) = drm.get_connector(*conn, true) else { continue };
-        if info.state() != connector::State::Connected || info.modes().is_empty() {
-            continue;
-        }
-        let crtc = info
-            .encoders()
-            .iter()
-            .filter_map(|e| drm.get_encoder(*e).ok())
-            .flat_map(|enc| res.filter_crtcs(enc.possible_crtcs()))
-            .next();
-        if let Some(crtc) = crtc {
-            return Some((info, crtc));
-        }
-    }
-    None
+    info.encoders()
+        .iter()
+        .filter_map(|e| drm.get_encoder(*e).ok())
+        .flat_map(|enc| res.filter_crtcs(enc.possible_crtcs()))
+        .find(|c| !used.contains(c))
+}
+
+/// The mode index, transform and scale `display.outputs.<name>` asks for.
+fn wanted(info: &connector::Info, cfg: &neontv_config::schema::Display, name: &str) -> (usize, Transform, f64) {
+    let oc = cfg.outputs.get(name);
+    let modes: Vec<outputs::ModeInfo> = info
+        .modes()
+        .iter()
+        .map(|m| {
+            let wl = WlMode::from(*m);
+            outputs::ModeInfo {
+                w: wl.size.w as u32,
+                h: wl.size.h as u32,
+                refresh_mhz: wl.refresh.max(0) as u32,
+                preferred: m.mode_type().contains(ModeTypeFlags::PREFERRED),
+            }
+        })
+        .collect();
+    let mode = outputs::pick_mode(&modes, oc.map_or("preferred", |c| c.mode.as_str())).unwrap_or(0);
+    let transform = oc.map_or(Transform::Normal, |c| outputs::transform(c.transform));
+    (mode, transform, outputs::scale(oc, cfg.default_scale))
 }
 
 /// Apply `input.*` to a libinput device.
@@ -153,23 +185,25 @@ pub fn init(neon: &mut Neon, handle: &LoopHandle<'static, Neon>) -> anyhow::Resu
         drm,
         gbm,
         renderer,
-        surface: None,
+        surfaces: Vec::new(),
         active: true,
     }));
-    setup_output(neon);
+    setup_outputs(neon);
 
     handle
         .insert_source(drm_notifier, |event, _, neon: &mut Neon| match event {
-            DrmEvent::VBlank(_) => {
+            DrmEvent::VBlank(crtc) => {
+                let mut stale = false;
                 if let Backend::Udev(data) = &mut neon.backend
-                    && let Some(s) = &mut data.surface
+                    && let Some(s) = data.surfaces.iter_mut().find(|s| s.crtc == crtc)
                 {
                     if let Err(e) = s.compositor.frame_submitted() {
                         tracing::warn!("frame_submitted: {e:?}");
                     }
                     s.pending = false;
+                    stale = std::mem::take(&mut s.stale);
                 }
-                if render::needs_render(neon) {
+                if stale || render::needs_render(neon) {
                     render(neon);
                 }
             }
@@ -195,7 +229,7 @@ pub fn init(neon: &mut Neon, handle: &LoopHandle<'static, Neon>) -> anyhow::Resu
                     if let Err(e) = data.drm.activate(false) {
                         tracing::warn!("drm activate: {e}");
                     }
-                    if let Some(s) = &mut data.surface {
+                    for s in &mut data.surfaces {
                         let _ = s.compositor.reset_state();
                         s.pending = false;
                     }
@@ -214,7 +248,7 @@ pub fn init(neon: &mut Neon, handle: &LoopHandle<'static, Neon>) -> anyhow::Resu
                 let ours = matches!(&neon.backend, Backend::Udev(d) if d.node.dev_id() == device_id);
                 if ours {
                     tracing::info!("GPU connectors changed; re-scanning");
-                    setup_output(neon);
+                    setup_outputs(neon);
                 }
             }
         })
@@ -223,8 +257,7 @@ pub fn init(neon: &mut Neon, handle: &LoopHandle<'static, Neon>) -> anyhow::Resu
     // Ticks keep animations and frame callbacks going when no vblank is pending.
     handle
         .insert_source(Timer::immediate(), |_, _, neon: &mut Neon| {
-            let idle =
-                matches!(&neon.backend, Backend::Udev(d) if d.active && d.surface.as_ref().is_some_and(|s| !s.pending));
+            let idle = matches!(&neon.backend, Backend::Udev(d) if d.active && d.surfaces.iter().any(|s| !s.pending));
             if idle && render::needs_render(neon) {
                 render(neon);
             } else if let Some(o) = neon.output.clone() {
@@ -236,123 +269,194 @@ pub fn init(neon: &mut Neon, handle: &LoopHandle<'static, Neon>) -> anyhow::Resu
     Ok(())
 }
 
-/// (Re)create the output on the first connected connector.
-fn setup_output(neon: &mut Neon) {
-    let scale_cfg = neon.cfg.display.default_scale;
-    let Backend::Udev(data) = &mut neon.backend else { return };
-    let found = find_output(&data.drm);
-    if let (Some(s), Some((info, _))) = (&data.surface, &found)
-        && s.connector == info.handle()
-    {
-        return; // still connected
+/// Apply `display.*` after a configuration change (DRM backend only).
+pub fn reconfigure(neon: &mut Neon) {
+    if matches!(neon.backend, Backend::Udev(_)) {
+        setup_outputs(neon);
     }
-    data.surface = None;
-    let Some((info, crtc)) = found else {
+}
+
+/// Match the screens to the connected connectors and `display.*`: keep
+/// what is unchanged, drop what went away or changed, light up the rest.
+fn setup_outputs(neon: &mut Neon) {
+    let cfg = neon.cfg.display.clone();
+    let dh = neon.display_handle.clone();
+    let Backend::Udev(data) = &mut neon.backend else { return };
+    let found: Vec<(String, connector::Info)> = outputs::order(
+        connected(&data.drm).into_iter().filter(|(n, _)| cfg.outputs.get(n).is_none_or(|o| o.enabled)).collect(),
+        &cfg.primary,
+    );
+
+    data.surfaces.retain(|s| {
+        let keep = found
+            .iter()
+            .any(|(n, info)| *n == s.name && info.handle() == s.connector && wanted(info, &cfg, n) == s.applied);
+        if !keep {
+            tracing::info!("output {} off", s.name);
+            dh.remove_global::<Neon>(s.global.clone());
+        }
+        keep
+    });
+
+    for (name, info) in &found {
+        if data.surfaces.iter().any(|s| s.name == *name) {
+            continue;
+        }
+        let used: Vec<crtc::Handle> = data.surfaces.iter().map(|s| s.crtc).collect();
+        let Some(crtc) = free_crtc(&data.drm, info, &used) else {
+            tracing::warn!("no free CRTC for {name}");
+            continue;
+        };
+        let applied @ (mode_idx, transform, scale) = wanted(info, &cfg, name);
+        let drm_mode = info.modes()[mode_idx];
+        let wl_mode = WlMode::from(drm_mode);
+        let (pw, ph) = info.size().unwrap_or((0, 0));
+        let output = Output::new(
+            name.clone(),
+            PhysicalProperties {
+                size: (pw as i32, ph as i32).into(),
+                subpixel: Subpixel::Unknown,
+                make: "Unknown".into(),
+                model: "Unknown".into(),
+            },
+        );
+        let global = output.create_global::<Neon>(&dh);
+        output.change_current_state(
+            Some(wl_mode),
+            Some(transform),
+            Some(Scale::Fractional(scale)),
+            Some((0, 0).into()),
+        );
+        output.set_preferred(wl_mode);
+
+        let surface = match data.drm.create_surface(crtc, drm_mode, &[info.handle()]) {
+            Ok(s) => s,
+            Err(e) => {
+                tracing::error!("cannot drive {name}: {e}");
+                dh.remove_global::<Neon>(global);
+                continue;
+            }
+        };
+        let allocator = GbmAllocator::new(data.gbm.clone(), GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT);
+        let exporter = GbmFramebufferExporter::new(data.gbm.clone(), Some(data.node));
+        let render_formats = data.renderer.egl_context().dmabuf_render_formats().clone();
+        let compositor = match DrmCompositor::new(
+            smithay::output::OutputModeSource::Auto(output.clone()),
+            surface,
+            None,
+            allocator,
+            exporter,
+            [Fourcc::Argb8888, Fourcc::Xrgb8888],
+            render_formats,
+            data.drm.cursor_size(),
+            Some(data.gbm.clone()),
+        ) {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::error!("cannot create the DRM compositor for {name}: {e:?}");
+                dh.remove_global::<Neon>(global);
+                continue;
+            }
+        };
+        tracing::info!(
+            "output {name} {}x{}@{:.2}Hz {transform:?} scale {scale}",
+            wl_mode.size.w,
+            wl_mode.size.h,
+            f64::from(wl_mode.refresh) / 1000.0
+        );
+        data.surfaces.push(OutputSurface {
+            connector: info.handle(),
+            crtc,
+            name: name.clone(),
+            applied,
+            output,
+            global,
+            compositor,
+            pending: false,
+            stale: false,
+        });
+    }
+
+    // Primary first, then as found.
+    data.surfaces.sort_by_key(|s| found.iter().position(|(n, _)| *n == s.name));
+    let Some(primary) = data.surfaces.first() else {
         tracing::warn!("no connected display");
         return;
     };
-    let mode_idx = info.modes().iter().position(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED)).unwrap_or(0);
-    let drm_mode = info.modes()[mode_idx];
-    let wl_mode = WlMode::from(drm_mode);
-    let name = format!("{}-{}", info.interface().as_str(), info.interface_id());
-    let (pw, ph) = info.size().unwrap_or((0, 0));
-    let output = Output::new(
-        name.clone(),
-        PhysicalProperties {
-            size: (pw as i32, ph as i32).into(),
-            subpixel: Subpixel::Unknown,
-            make: "Unknown".into(),
-            model: "Unknown".into(),
-        },
-    );
-    let _global = output.create_global::<Neon>(&neon.display_handle);
-    let scale = if scale_cfg > 0.0 { scale_cfg } else { 1.0 };
-    output.change_current_state(
-        Some(wl_mode),
-        Some(Transform::Normal),
-        Some(Scale::Fractional(scale)),
-        Some((0, 0).into()),
-    );
-    output.set_preferred(wl_mode);
-
-    let surface = match data.drm.create_surface(crtc, drm_mode, &[info.handle()]) {
-        Ok(s) => s,
-        Err(e) => {
-            tracing::error!("cannot drive {name}: {e}");
-            return;
-        }
-    };
-    let allocator = GbmAllocator::new(data.gbm.clone(), GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT);
-    let exporter = GbmFramebufferExporter::new(data.gbm.clone(), Some(data.node));
-    let render_formats = data.renderer.egl_context().dmabuf_render_formats().clone();
-    let compositor = match DrmCompositor::new(
-        smithay::output::OutputModeSource::Auto(output.clone()),
-        surface,
-        None,
-        allocator,
-        exporter,
-        [Fourcc::Argb8888, Fourcc::Xrgb8888],
-        render_formats,
-        data.drm.cursor_size(),
-        Some(data.gbm.clone()),
-    ) {
-        Ok(c) => c,
-        Err(e) => {
-            tracing::error!("cannot create the DRM compositor for {name}: {e:?}");
-            return;
-        }
-    };
-    data.surface = Some(OutputSurface { connector: info.handle(), output: output.clone(), compositor, pending: false });
-    let logical =
-        ((f64::from(wl_mode.size.w) / scale).round() as i32, (f64::from(wl_mode.size.h) / scale).round() as i32);
-    tracing::info!(
-        "output {name} {}x{}@{:.2}Hz scale {scale}",
-        wl_mode.size.w,
-        wl_mode.size.h,
-        f64::from(wl_mode.refresh) / 1000.0
-    );
-    neon.set_output(output, logical.into());
+    let output = primary.output.clone();
+    let px = output.current_transform().transform_size(output.current_mode().map_or((0, 0).into(), |m| m.size));
+    let s = output.current_scale().fractional_scale();
+    let logical: smithay::utils::Size<i32, smithay::utils::Logical> =
+        ((f64::from(px.w) / s).round() as i32, (f64::from(px.h) / s).round() as i32).into();
+    // Mirrors show the primary's picture at the scale that fits it.
+    for m in data.surfaces.iter().skip(1) {
+        let size =
+            m.output.current_transform().transform_size(m.output.current_mode().map_or((0, 0).into(), |m| m.size));
+        let (fit, _) = outputs::fit((f64::from(logical.w), f64::from(logical.h)).into(), size);
+        m.output.change_current_state(None, None, Some(Scale::Fractional(fit)), None);
+    }
+    for s in &mut data.surfaces {
+        let _ = s.compositor.reset_state();
+        s.pending = false;
+    }
+    if neon.output.as_ref() != Some(&output) || neon.output_size() != logical {
+        neon.set_output(output, logical);
+    }
+    neon.dirty = true;
 }
 
 fn render(neon: &mut Neon) {
     let Backend::Udev(mut data) = std::mem::replace(&mut neon.backend, Backend::None) else { return };
-    if !data.active {
+    if !data.active || data.surfaces.is_empty() {
         neon.backend = Backend::Udev(data);
         return;
     }
-    let Some(mut surface) = data.surface.take() else {
-        neon.backend = Backend::Udev(data);
-        return;
-    };
     let started = Instant::now();
     let now = neon.now();
-    let scale = surface.output.current_scale().fractional_scale();
-    let (elements, clear) = render::scene(neon, &mut data.renderer, scale, true);
-    let mut queued = false;
-    match surface.compositor.render_frame(&mut data.renderer, &elements, clear, FrameFlags::DEFAULT) {
-        Ok(result) => {
-            if !result.is_empty {
-                match surface.compositor.queue_frame(()) {
-                    Ok(()) => queued = true,
-                    Err(e) => tracing::warn!("queue_frame: {e:?}"),
+    let mut drawn = false;
+    for i in 0..data.surfaces.len() {
+        if data.surfaces[i].pending {
+            data.surfaces[i].stale = true;
+            continue;
+        }
+        let output = data.surfaces[i].output.clone();
+        let (elements, clear) = render::scene_for(neon, &mut data.renderer, &output, true);
+        let s = &mut data.surfaces[i];
+        match s.compositor.render_frame(&mut data.renderer, &elements, clear, FrameFlags::DEFAULT) {
+            Ok(result) => {
+                if !result.is_empty {
+                    match s.compositor.queue_frame(()) {
+                        Ok(()) => s.pending = true,
+                        Err(e) => tracing::warn!("queue_frame on {}: {e:?}", s.name),
+                    }
                 }
             }
+            Err(e) => tracing::warn!("render_frame on {}: {e:?}", s.name),
         }
-        Err(e) => tracing::warn!("render_frame: {e:?}"),
+        drop(elements);
+        let transform = output.current_transform();
+        crate::screencopy::service::<_, GlesRenderbuffer>(neon, &mut data.renderer, &output, transform);
+        drawn = true;
     }
-    drop(elements);
-    surface.pending = queued;
-    neon.dirty = false;
-    let ms = started.elapsed().as_secs_f64() * 1000.0;
-    if let Some((fps, avg, max)) = neon.frame_stats.record(now, ms)
-        && neon.cfg.telemetry.enabled
-    {
-        neon.ipc.emit("compositor.frame", serde_json::json!({"fps": fps, "avg_ms": avg, "max_ms": max}));
+    if drawn {
+        neon.dirty = false;
+        neon.frame_rendered();
+        let ms = started.elapsed().as_secs_f64() * 1000.0;
+        if let Some((fps, avg, max)) = neon.frame_stats.record(now, ms)
+            && neon.cfg.telemetry.enabled
+        {
+            neon.ipc.emit("compositor.frame", serde_json::json!({"fps": fps, "avg_ms": avg, "max_ms": max}));
+        }
     }
-    let output = surface.output.clone();
-    data.surface = Some(surface);
+    let outputs: Vec<Output> = data.surfaces.iter().map(|s| s.output.clone()).collect();
     neon.backend = Backend::Udev(data);
-    render::send_frames(neon, &output);
+    // Windows live on the primary; layer surfaces on their own screen.
+    if let Some(primary) = outputs.first() {
+        render::send_frames(neon, primary);
+    }
+    for o in outputs.iter().skip(1) {
+        render::send_layer_frames(neon, o);
+    }
     neon.popups.cleanup();
     let _ = neon.display_handle.flush_clients();
 }

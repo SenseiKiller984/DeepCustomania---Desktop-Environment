@@ -80,6 +80,9 @@ safe_area_margin = 0.0
 default_scale = 1.0
 # Variable refresh rate policy. One of: off, on, auto.
 vrr = "auto"
+# Connector shown as the main screen (`HDMI-A-1`); empty picks the first connected one. The other
+# screens mirror it, scaled to fit.
+primary = ""
 # Per-output overrides keyed by connector name.
 
 [display.outputs]

@@ -9,7 +9,10 @@ pub mod handlers;
 pub mod hotkeys;
 pub mod input;
 pub mod ipc;
+pub mod outputs;
+pub mod protocols;
 pub mod render;
+pub mod screencopy;
 pub mod state;
 pub mod telemetry;
 
@@ -153,6 +156,7 @@ pub fn run(args: Args) -> anyhow::Result<()> {
     gamepad::start(&handle)?;
     neon.autostart.reconcile(&neon.cfg.session.autostart.clone());
     autostart::start(&handle)?;
+    protocols::start(&handle)?;
     neon.start_xwayland();
     for cmd in &args.exec {
         let argv: Vec<String> = cmd.split_whitespace().map(str::to_owned).collect();

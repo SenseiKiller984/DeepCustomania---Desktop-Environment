@@ -239,6 +239,7 @@ impl Neon {
     /// Apply a complete configuration live.
     pub fn apply_config(&mut self, cfg: Config) {
         let keyboard_changed = cfg.input.keyboard != self.cfg.input.keyboard;
+        let display_changed = cfg.display != self.cfg.display;
         self.cfg = cfg;
         self.cfg_value = serde_json::to_value(&self.cfg).expect("config serializes");
         let now = self.now();
@@ -269,6 +270,9 @@ impl Neon {
                 tracing::warn!("keyboard layout {:?}: {e:?}", kb.layout);
             }
             keyboard.change_repeat_info(kb.repeat_rate as i32, kb.repeat_delay as i32);
+        }
+        if display_changed {
+            crate::backend::udev::reconfigure(self);
         }
         self.configure_all();
         self.update_focus();
@@ -535,13 +539,10 @@ impl Neon {
                     id: u64,
                 }
                 match serde_json::from_value::<P>(p.clone()) {
-                    Ok(P { id }) => match self.windows.get(&WindowId(id)).and_then(|e| e.channel.clone()) {
-                        Some(ch) => {
-                            self.grid.channels.raise(WindowId(id));
-                            self.open_channel(&ch).map(|()| json!(true)).map_err(|e| RpcError::new(code::NOT_FOUND, e))
-                        }
-                        None => Err(RpcError::new(code::NOT_FOUND, format!("no window {id}"))),
-                    },
+                    Ok(P { id }) => self
+                        .activate_window(WindowId(id))
+                        .map(|()| json!(true))
+                        .map_err(|e| RpcError::new(code::NOT_FOUND, e)),
                     Err(e) => Err(RpcError::invalid_params(e)),
                 }
             }
@@ -609,15 +610,15 @@ impl Neon {
                 #[derive(Deserialize)]
                 struct P {
                     path: PathBuf,
+                    #[serde(default)]
+                    cursor: bool,
                 }
                 match serde_json::from_value::<P>(p.clone()) {
-                    Ok(P { path }) => match self.backend.request_screenshot(path, reply) {
-                        Ok(()) => {
-                            self.dirty = true;
-                            return Local::Deferred;
-                        }
-                        Err(e) => Err(RpcError::new(code::INTERNAL_ERROR, e)),
-                    },
+                    Ok(P { path, cursor }) => {
+                        self.screencopy.screenshots.push(crate::screencopy::ScreenshotRequest { path, cursor, reply });
+                        self.dirty = true;
+                        return Local::Deferred;
+                    }
                     Err(e) => Err(RpcError::invalid_params(e)),
                 }
             }

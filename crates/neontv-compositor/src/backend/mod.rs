@@ -9,25 +9,14 @@ pub mod headless;
 pub mod udev;
 pub mod winit;
 
-use neontv_ipc::proto::Id;
 use smithay::backend::allocator::dmabuf::Dmabuf;
 use smithay::backend::renderer::ImportDma;
-use std::path::PathBuf;
-
-/// A pending `compositor.screenshot`.
-#[derive(Debug)]
-pub struct ScreenshotRequest {
-    pub path: PathBuf,
-    pub reply: Option<Id>,
-}
 
 #[derive(Debug)]
 pub enum Backend {
     /// Not initialised, or temporarily taken out while rendering.
     None,
-    Headless {
-        screenshots: Vec<ScreenshotRequest>,
-    },
+    Headless,
     Winit(Box<winit::WinitData>),
     Udev(Box<udev::UdevData>),
 }
@@ -36,19 +25,9 @@ impl Backend {
     pub fn name(&self) -> &'static str {
         match self {
             Backend::None => "none",
-            Backend::Headless { .. } => "headless",
+            Backend::Headless => "headless",
             Backend::Winit(_) => "winit",
             Backend::Udev(_) => "udev",
-        }
-    }
-
-    pub fn request_screenshot(&mut self, path: PathBuf, reply: Option<Id>) -> Result<(), String> {
-        match self {
-            Backend::Headless { screenshots } => {
-                screenshots.push(ScreenshotRequest { path, reply });
-                Ok(())
-            }
-            _ => Err(format!("screenshots are not supported on the {} backend yet", self.name())),
         }
     }
 

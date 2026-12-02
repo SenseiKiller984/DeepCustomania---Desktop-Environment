@@ -4,7 +4,7 @@ use crate::backend::Backend;
 use crate::render;
 use crate::state::Neon;
 use smithay::backend::renderer::damage::OutputDamageTracker;
-use smithay::backend::renderer::gles::GlesRenderer;
+use smithay::backend::renderer::gles::{GlesRenderbuffer, GlesRenderer};
 use smithay::backend::renderer::{ImportDma, ImportMemWl};
 use smithay::backend::winit::{self, WinitEvent, WinitGraphicsBackend};
 use smithay::output::{Mode, Output, PhysicalProperties, Scale, Subpixel};
@@ -96,6 +96,7 @@ fn redraw(neon: &mut Neon) {
         tracing::warn!("submit failed: {e}");
     }
     neon.dirty = false;
+    neon.frame_rendered();
     let ms = started.elapsed().as_secs_f64() * 1000.0;
     if let Some((fps, avg, max)) = neon.frame_stats.record(now, ms)
         && neon.cfg.telemetry.enabled
@@ -103,6 +104,8 @@ fn redraw(neon: &mut Neon) {
         neon.ipc.emit("compositor.frame", serde_json::json!({"fps": fps, "avg_ms": avg, "max_ms": max}));
     }
     let output = data.output.clone();
+    // The window's y-flip is the backend's business: captures stay upright.
+    crate::screencopy::service::<_, GlesRenderbuffer>(neon, data.backend.renderer(), &output, Transform::Normal);
     data.backend.window().request_redraw();
     neon.backend = Backend::Winit(data);
     render::send_frames(neon, &output);

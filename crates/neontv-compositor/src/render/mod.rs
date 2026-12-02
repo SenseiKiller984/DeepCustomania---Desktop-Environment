@@ -22,7 +22,9 @@ use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::element::solid::SolidColorRenderElement;
 use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
 use smithay::backend::renderer::element::texture::TextureRenderElement;
-use smithay::backend::renderer::element::utils::{CropRenderElement, RescaleRenderElement};
+use smithay::backend::renderer::element::utils::{
+    CropRenderElement, Relocate, RelocateRenderElement, RescaleRenderElement,
+};
 use smithay::backend::renderer::element::{AsRenderElements, Id, Kind};
 use smithay::backend::renderer::utils::CommitCounter;
 use smithay::backend::renderer::{Color32F, ContextId, ImportAll, ImportMem, Renderer, RendererSuper};
@@ -273,7 +275,7 @@ fn clock_key(time: &str, hidden: bool, date: &str) -> String {
 /// animating, the clock text changed or the background animates.
 pub fn needs_render(neon: &Neon) -> bool {
     let now = neon.now();
-    if neon.dirty || neon.grid.animating(now) {
+    if neon.dirty || neon.grid.animating(now) || neon.screencopy.urgent() {
         return true;
     }
     if neon.visual.animated && now - neon.visual.last_anim_ms >= BACKGROUND_FRAME_MS {
@@ -500,11 +502,63 @@ fn centered(r: Rect, w: f64, h: f64) -> Rect {
 
 /// Build the elements for one frame (front to back, as smithay expects) and
 /// the clear colour.
+/// A scene element placed on a particular screen.
+pub type OnScreen<R> = RelocateRenderElement<NeonElement<R>>;
+
+/// Where the primary's scene lands on `output`: at the origin on the
+/// primary, centred (with bars) on screens that mirror it. Mirrors render
+/// at their own scale, which `display` sets to fit the primary's picture.
+pub fn view_offset(neon: &Neon, output: &Output) -> Point<i32, Physical> {
+    if neon.output.as_ref().is_none_or(|p| p == output) {
+        return (0, 0).into();
+    }
+    let size = output.current_mode().map_or((0, 0).into(), |m| output.current_transform().transform_size(m.size));
+    let l = neon.output_size();
+    crate::outputs::fit((f64::from(l.w), f64::from(l.h)).into(), size).1
+}
+
+/// The scene for `output`, shifted to its view.
+pub fn scene_for<R>(
+    neon: &mut Neon,
+    renderer: &mut R,
+    output: &Output,
+    draw_cursor: bool,
+) -> (Vec<OnScreen<R>>, Color32F)
+where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Clone + Send + 'static,
+{
+    let scale = output.current_scale().fractional_scale();
+    let offset = view_offset(neon, output);
+    let (elements, clear) = scene(neon, renderer, scale, draw_cursor);
+    let placed =
+        elements.into_iter().map(|e| RelocateRenderElement::from_element(e, offset, Relocate::Relative)).collect();
+    (placed, clear)
+}
+
 pub fn scene<R>(neon: &mut Neon, renderer: &mut R, scale: f64, draw_cursor: bool) -> (Vec<NeonElement<R>>, Color32F)
 where
     R: Renderer + ImportAll + ImportMem,
     R::TextureId: Clone + Send + 'static,
 {
+    // Blanked by `session.idle`, or locked: nothing of the session shows.
+    if neon.protocols.idle.blanked || neon.locked() {
+        let mut items: Vec<NeonElement<R>> = Vec::new();
+        if !neon.protocols.idle.blanked {
+            // The locker's surface for the primary screen; the others mirror it.
+            if let Some(surface) = neon.lock_surface() {
+                items.extend(smithay::backend::renderer::element::surface::render_elements_from_surface_tree(
+                    renderer,
+                    &surface,
+                    (0, 0),
+                    Scale::from(scale),
+                    1.0,
+                    Kind::Unspecified,
+                ));
+            }
+        }
+        return (items, Color32F::new(0.0, 0.0, 0.0, 1.0));
+    }
     let now = neon.now();
     let frame = neon.grid.frame(now);
     let placed = neon.placements(&frame);
@@ -1044,6 +1098,11 @@ where
         }
     }
 
+    // `session.idle.dim_after_s`: darken everything but the pointer.
+    if neon.protocols.idle.dimmed {
+        sc.rect("idle/dim", layout.output, [0.0, 0.0, 0.0, 0.6]);
+    }
+
     if draw_cursor {
         let pos = neon.pointer_location;
         match &neon.cursor_status {
@@ -1124,6 +1183,15 @@ where
 
 /// Send frame callbacks: every frame for live windows, at
 /// `grid.thumbnail_fps` for previews, once a second for hidden windows.
+/// Frame callbacks for the layer surfaces of a mirroring screen.
+pub fn send_layer_frames(neon: &mut Neon, output: &Output) {
+    let elapsed = Duration::from_secs_f64(neon.now().max(0.0) / 1000.0);
+    let map = layer_map_for_output(output);
+    for l in map.layers() {
+        l.send_frame(output, elapsed, Some(Duration::ZERO), |_, _| Some(output.clone()));
+    }
+}
+
 pub fn send_frames(neon: &mut Neon, output: &Output) {
     let now = neon.now();
     let frame = neon.grid.frame(now);
@@ -1146,6 +1214,15 @@ pub fn send_frames(neon: &mut Neon, output: &Output) {
     let map = layer_map_for_output(output);
     for l in map.layers() {
         l.send_frame(output, elapsed, Some(Duration::ZERO), |_, _| Some(output.clone()));
+    }
+    for (ls, _) in neon.protocols.lock.surfaces.iter().filter(|(s, _)| s.alive()) {
+        smithay::desktop::utils::send_frames_surface_tree(
+            ls.wl_surface(),
+            output,
+            elapsed,
+            Some(Duration::ZERO),
+            |_, _| Some(output.clone()),
+        );
     }
 }
 

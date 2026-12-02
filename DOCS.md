@@ -363,9 +363,10 @@ Outputs, aspect ratio, safe area and scaling.
 | `display.outputs.<name>.mode` | string | `"preferred"` | `preferred`, or `WIDTHxHEIGHT@REFRESH` such as `2560x1440@144`. |
 | `display.outputs.<name>.scale` | float | `0.0` | Scale factor; 0 uses `display.default_scale`. |
 | `display.outputs.<name>.transform` | enum | `"normal"` | Rotation / flip. Values: `normal`, `90`, `180`, `270`, `flipped`, `flipped_90`, `flipped_180`, `flipped_270`. |
-| `display.outputs.<name>.auto_position` | boolean | `true` | Place outputs left-to-right automatically; when false `x`/`y` are used. |
-| `display.outputs.<name>.x` | integer | `0` | Layout x position in logical pixels. |
-| `display.outputs.<name>.y` | integer | `0` | Layout y position in logical pixels. |
+| `display.outputs.<name>.auto_position` | boolean | `true` | Place outputs left-to-right automatically; when false `x`/`y` are used. Reserved for extended layouts: the other screens currently mirror the primary. |
+| `display.outputs.<name>.x` | integer | `0` | Layout x position in logical pixels (reserved for extended layouts). |
+| `display.outputs.<name>.y` | integer | `0` | Layout y position in logical pixels (reserved for extended layouts). |
+| `display.primary` | string | `""` | Connector shown as the main screen (`HDMI-A-1`); empty picks the first connected one. The other screens mirror it, scaled to fit. |
 
 #### `[render]`
 
