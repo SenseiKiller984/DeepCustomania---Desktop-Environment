@@ -17,6 +17,8 @@ pub enum Extra {
     Displays,
     Remotes,
     Avatars,
+    Mixer,
+    Power,
 }
 
 /// An Options item.
@@ -53,6 +55,15 @@ const ITEMS: &[Item] = &[
         extra: Extra::Avatars,
     },
     Item {
+        id: "power",
+        title: "Power",
+        glyph: "⚡",
+        hint: "Battery, power profile, lid",
+        prefixes: &["power"],
+        exclude: &[],
+        extra: Extra::Power,
+    },
+    Item {
         id: "remote",
         title: "NeonRemote",
         glyph: "◎",
@@ -74,10 +85,10 @@ const ITEMS: &[Item] = &[
         id: "audio",
         title: "Audio",
         glyph: "♪",
-        hint: "Output, music, visualiser",
+        hint: "Speakers, microphone, apps, music",
         prefixes: &["audio"],
         exclude: &["audio.sfx"],
-        extra: Extra::None,
+        extra: Extra::Mixer,
     },
     Item {
         id: "theme",
@@ -392,7 +403,7 @@ mod tests {
     fn default_pages() {
         let p = pages(&cfg());
         assert_eq!(p.len(), 4);
-        assert_eq!(p[2].iter().map(|i| i.id).collect::<Vec<_>>(), ["avatar", "remote", "keys", "sounds"]);
+        assert_eq!(p[2].iter().map(|i| i.id).collect::<Vec<_>>(), ["avatar", "power", "hotkeys", "cursor"]);
         assert_eq!(p[0].iter().map(|i| i.id).collect::<Vec<_>>(), ["display", "audio", "theme", "icons"]);
         let custom = json!({"settings_menu": {"pages": [["modes", "nope"], []]}});
         let p = pages(&custom);

@@ -319,6 +319,8 @@ pub fn needs_render(neon: &Neon) -> bool {
         || neon.screencopy.urgent()
         || neon.boot.active
         || neon.profiles.picker.is_some()
+        // The on-screen display, until just after it fades.
+        || neon.osd.as_ref().is_some_and(|(_, at)| now - at < crate::osd::SHOW_MS + 100.0)
     {
         return true;
     }
@@ -655,6 +657,46 @@ fn corner_badge<R>(
     if let Some(t) = assets.text(&text, &font, "ui", sc.scale, pal.text, None) {
         let (w, h) = sc.natural(&t);
         sc.image_at(&format!("{key}/badge-text"), &t, r.center().x - w / 2.0, r.center().y - h / 2.0, alpha);
+    }
+}
+
+/// The volume, microphone or media card at the top of the screen.
+fn draw_osd<R>(
+    sc: &mut Scene<'_, R>,
+    assets: &mut AssetEngine,
+    cfg: &neontv_config::Config,
+    pal: &Palette,
+    area: Rect,
+    o: &crate::osd::Osd,
+    alpha: f64,
+) where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Clone + Send + 'static,
+{
+    let w = (area.w * 0.3).clamp(320.0, 520.0);
+    let level = matches!(o, crate::osd::Osd::Level { .. });
+    let h = if level { 84.0 } else { 56.0 };
+    let card = Rect::new(area.x + (area.w - w) / 2.0, area.y + area.h * 0.06, w, h);
+    sc.rect("osd/bg", card, faded(pal.surface, 0.94 * alpha).to_f32());
+    sc.outline("osd/frame", card, 1.5, faded(pal.accent, 0.8 * alpha).to_f32());
+    let f = sized(&cfg.fonts.ui, 1.3, Some(700));
+    if let Some(t) = assets.text(&o.caption(), &f, "ui", sc.scale, pal.text, Some(w - 40.0)) {
+        let (tw, th) = sc.natural(&t);
+        let y = if level { card.y + 14.0 } else { card.y + (h - th) / 2.0 };
+        sc.image_at("osd/text", &t, card.x + (w - tw) / 2.0, y, alpha);
+    }
+    if let crate::osd::Osd::Level { value, muted, .. } = o {
+        let track = Rect::new(card.x + 24.0, card.bottom() - 26.0, w - 48.0, 8.0);
+        sc.rect("osd/track", track, faded(pal.progress_track, alpha).to_f32());
+        // 100 % fills the bar; beyond that the rest shows in the warning colour.
+        let fill = value.clamp(0.0, 1.0);
+        let col = if *muted { pal.text_dim } else { pal.progress };
+        sc.rect("osd/fill", Rect::new(track.x, track.y, track.w * fill, track.h), faded(col, alpha).to_f32());
+        if *value > 1.0 && !*muted {
+            let over = ((value - 1.0) / 0.5).clamp(0.0, 1.0);
+            let x = track.x + track.w * (1.0 - over * 0.33);
+            sc.rect("osd/over", Rect::new(x, track.y, track.right() - x, track.h), faded(pal.warning, alpha).to_f32());
+        }
     }
 }
 
@@ -1197,6 +1239,8 @@ where
     let label = output.as_ref().and_then(|o| identify_label(neon, &o.name()));
     let calibrate_target = neon.remotes.calibrating.map(crate::remote::Corner::target);
     let boot_view = BootView::of(neon);
+    let osd = neon.osd_now();
+    let battery = neon.cfg.power.show_battery.then(|| neon.power.supply.battery.clone()).flatten();
     let board_unread = if neon.cfg.board.badge { neon.board_unread } else { 0 };
     // NeonAvatar: the grid's chip and the picker's cards (avatar SVG, name).
     let card = |p: &serde_json::Value| {
@@ -1544,6 +1588,38 @@ where
             if let Some(t) = assets.text(name, &f, "ui", scale, pal.text, Some(320.0)) {
                 let (_, th) = sc.natural(&t);
                 sc.image_at("profile/name", &t, r.right() + 12.0, r.center().y - th / 2.0, 0.9 * ga);
+            }
+        }
+
+        // The battery, top right.
+        if let Some(b) = &battery
+            && !bare
+        {
+            let o = layout.output;
+            let (bw, bh) = (40.0, 20.0);
+            let body = Rect::new(o.right() - o.w * 0.035 - bw - 4.0, o.y + o.h * 0.022 + 14.0, bw, bh);
+            let level = if b.percent <= cfg.power.critical_percent.max(10) {
+                pal.urgent
+            } else if b.percent <= 30 {
+                pal.warning
+            } else {
+                pal.success
+            };
+            sc.outline("battery/body", body, 2.0, faded(pal.text, 0.85 * ga).to_f32());
+            sc.rect(
+                "battery/nub",
+                Rect::new(body.right(), body.y + 6.0, 4.0, 8.0),
+                faded(pal.text, 0.85 * ga).to_f32(),
+            );
+            let inner = body.inset(4.0, 4.0, 4.0, 4.0);
+            let fill = f64::from(b.percent.min(100)) / 100.0;
+            sc.rect("battery/fill", Rect::new(inner.x, inner.y, inner.w * fill, inner.h), faded(level, ga).to_f32());
+            let charging = b.status == "Charging" || b.status == "Full";
+            let text = format!("{}{}%", if charging { "⚡ " } else { "" }, b.percent);
+            let f = sized(&cfg.fonts.ui, 1.2, Some(700));
+            if let Some(t) = assets.text(&text, &f, "ui", scale, pal.text, None) {
+                let (tw, th) = sc.natural(&t);
+                sc.image_at("battery/text", &t, body.x - tw - 10.0, body.center().y - th / 2.0, 0.9 * ga);
             }
         }
 
@@ -1968,6 +2044,9 @@ where
     screen_overlays(&mut sc, assets, cfg, &pal, "primary", layout.output, tint, label);
     if let Some((tx, ty)) = calibrate_target {
         calibration_target(&mut sc, assets, cfg, &pal, layout.output, tx, ty);
+    }
+    if let Some((o, alpha)) = &osd {
+        draw_osd(&mut sc, assets, cfg, &pal, layout.output, o, *alpha);
     }
     if let Some((sel, cards)) = &picker {
         draw_picker(&mut sc, assets, cfg, &pal, layout.output, *sel, cards, now);

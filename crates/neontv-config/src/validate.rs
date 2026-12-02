@@ -169,6 +169,8 @@ fn check(c: &Config) -> Checker {
     }
     k.range("keys.height", c.keys.height, 0.2, 0.6);
     k.range("remote.speed", c.remote.speed, 0.2, 5.0);
+    k.range("power.low_percent", f64::from(c.power.low_percent), 0.0, 100.0);
+    k.range("power.critical_percent", f64::from(c.power.critical_percent), 0.0, 100.0);
     k.range("audio.volume_step", c.audio.volume_step, 0.01, 0.25);
     k.range("board.keep_days", f64::from(c.board.keep_days), 1.0, 36500.0);
     k.range("boot.check_timeout_s", f64::from(c.boot.check_timeout_s), 1.0, 120.0);

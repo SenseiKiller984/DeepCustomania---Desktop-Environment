@@ -17,6 +17,7 @@ name = "neontv-compositor"
 path = "src/main.rs"
 
 [dependencies]
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 neontv-proto.workspace = true
 neontv-ipc.workspace = true
 neontv-config.workspace = true
@@ -52,6 +53,7 @@ features = [
 [dev-dependencies]
 neontv-daemon.workspace = true
 tempfile.workspace = true
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 # A real Wayland client for the protocol tests.
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }

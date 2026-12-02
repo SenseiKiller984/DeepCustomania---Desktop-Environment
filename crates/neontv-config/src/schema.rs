@@ -91,6 +91,8 @@ section! {
         pub boot: Boot,
         /// NeonBoard, the message board: memos, notices and daily activity.
         pub board: Board,
+        /// NeonPower: battery, power profiles and the lid.
+        pub power: Power,
         /// NeonAvatar: the people who use this NeonTV (profiles and their avatars live in neontvd's data, not here).
         pub profiles: ProfilesCfg,
         /// NeonRemote: IR-pointer remotes paired over Bluetooth (the kernel's hid-wiimote driver).
@@ -242,6 +244,57 @@ section! {
         /// Accelerometer units per g (driver dependent).
         #[default = 100.0]
         pub accel_g: f64,
+    }
+}
+
+choice! {
+    pub enum PowerAction {
+        /// Leave it to the system (logind's own settings).
+        System,
+        /// Do nothing.
+        Nothing,
+        /// Turn the screens off until there is input.
+        Blank,
+        /// Lock the session (`power.lock_command`).
+        Lock,
+        #[default]
+        /// Suspend to RAM.
+        Suspend,
+        /// Hibernate to disk.
+        Hibernate,
+        /// Power off.
+        Poweroff,
+    }
+}
+
+section! {
+    pub struct Power {
+        /// What closing the lid does on battery.
+        pub lid_close: PowerAction,
+        /// What closing the lid does on mains power.
+        pub lid_close_on_ac: PowerAction,
+        /// What closing the lid does while another screen is connected.
+        #[default(PowerAction::Nothing)]
+        pub lid_close_docked: PowerAction,
+        /// The screen locker for the `lock` action (it must support ext-session-lock).
+        #[default(svec(&["swaylock", "-f"]))]
+        pub lock_command: Vec<String>,
+        /// Post a notice (and show it on screen) when the battery falls below this percentage.
+        #[default = 15]
+        pub low_percent: u32,
+        /// Below this percentage, do `critical_action`.
+        #[default = 5]
+        pub critical_percent: u32,
+        /// What to do when the battery is critically low.
+        #[default(PowerAction::Hibernate)]
+        pub critical_action: PowerAction,
+        /// Power profile to switch to when unplugged (`power-saver`, `balanced`, `performance`; empty: leave it).
+        pub profile_on_battery: String,
+        /// Power profile to switch to when plugged in (empty: leave it).
+        pub profile_on_ac: String,
+        /// Show the battery at the top right of the grid.
+        #[default = true]
+        pub show_battery: bool,
     }
 }
 
@@ -1926,11 +1979,11 @@ section! {
 
 section! {
     pub struct SettingsMenu {
-        /// Items on each Options page. Item ids: `display`, `avatar`, `remote`, `keys`, `audio`, `theme`, `icons`, `sounds`, `input`, `gamepad`, `hotkeys`, `cursor`, `store`, `files`, `telemetry`, `modes`, `system`.
+        /// Items on each Options page. Item ids: `display`, `avatar`, `power`, `remote`, `keys`, `audio`, `theme`, `icons`, `sounds`, `input`, `gamepad`, `hotkeys`, `cursor`, `store`, `files`, `telemetry`, `modes`, `system`.
         #[default(vec![
             svec(&["display", "audio", "theme", "icons"]),
-            svec(&["input", "gamepad", "hotkeys", "cursor"]),
-            svec(&["avatar", "remote", "keys", "sounds"]),
+            svec(&["input", "gamepad", "remote", "keys"]),
+            svec(&["avatar", "power", "hotkeys", "cursor"]),
             svec(&["store", "files", "telemetry", "system"]),
         ])]
         pub pages: Vec<Vec<String>>,

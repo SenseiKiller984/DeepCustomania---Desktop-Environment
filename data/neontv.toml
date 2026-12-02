@@ -1425,9 +1425,9 @@ cursor_blink = true
 
 # Layout of the Options channel pages.
 [settings_menu]
-# Items on each Options page. Item ids: `display`, `avatar`, `remote`, `keys`, `audio`, `theme`,
-# `icons`, `sounds`, `input`, `gamepad`, `hotkeys`, `cursor`, `store`, `files`, `telemetry`,
-# `modes`, `system`.
+# Items on each Options page. Item ids: `display`, `avatar`, `power`, `remote`, `keys`, `audio`,
+# `theme`, `icons`, `sounds`, `input`, `gamepad`, `hotkeys`, `cursor`, `store`, `files`,
+# `telemetry`, `modes`, `system`.
 pages = [
     [
     "display",
@@ -1438,14 +1438,14 @@ pages = [
     [
     "input",
     "gamepad",
-    "hotkeys",
-    "cursor",
+    "remote",
+    "keys",
 ],
     [
     "avatar",
-    "remote",
-    "keys",
-    "sounds",
+    "power",
+    "hotkeys",
+    "cursor",
 ],
     [
     "store",
@@ -1574,6 +1574,37 @@ system_notices = true
 track_activity = true
 # Show the number of unread notices on the corner button that opens the board.
 badge = true
+
+# NeonPower: battery, power profiles and the lid.
+[power]
+# What closing the lid does on battery. One of: system, nothing, blank, lock, suspend, hibernate,
+# poweroff.
+lid_close = "suspend"
+# What closing the lid does on mains power. One of: system, nothing, blank, lock, suspend,
+# hibernate, poweroff.
+lid_close_on_ac = "suspend"
+# What closing the lid does while another screen is connected. One of: system, nothing, blank,
+# lock, suspend, hibernate, poweroff.
+lid_close_docked = "nothing"
+# The screen locker for the `lock` action (it must support ext-session-lock).
+lock_command = [
+    "swaylock",
+    "-f",
+]
+# Post a notice (and show it on screen) when the battery falls below this percentage.
+low_percent = 15
+# Below this percentage, do `critical_action`.
+critical_percent = 5
+# What to do when the battery is critically low. One of: system, nothing, blank, lock, suspend,
+# hibernate, poweroff.
+critical_action = "hibernate"
+# Power profile to switch to when unplugged (`power-saver`, `balanced`, `performance`; empty:
+# leave it).
+profile_on_battery = ""
+# Power profile to switch to when plugged in (empty: leave it).
+profile_on_ac = ""
+# Show the battery at the top right of the grid.
+show_battery = true
 
 # NeonAvatar: the people who use this NeonTV (profiles and their avatars live in neontvd's data,
 # not here).

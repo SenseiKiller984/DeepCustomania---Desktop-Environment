@@ -13,7 +13,9 @@ pub mod hotkeys;
 pub mod input;
 pub mod ipc;
 pub mod keys;
+pub mod osd;
 pub mod outputs;
+pub mod power;
 pub mod profiles;
 pub mod protocols;
 pub mod remote;
@@ -175,6 +177,7 @@ pub fn run(args: Args) -> anyhow::Result<()> {
     remote::start(&handle)?;
     boot::start(&handle)?;
     board::start(&handle)?;
+    power::start(&handle)?;
     let headless = matches!(neon.backend, backend::Backend::Headless(_));
     if neon.cfg.boot.enabled && !args.no_boot && (args.boot || !headless) {
         neon.boot_start();

@@ -66,6 +66,12 @@ impl Neon {
                 self.pointer_button(event.button_code(), event.state(), event.time_msec())
             }
             InputEvent::PointerAxis { event } => self.pointer_axis::<I>(&event),
+            InputEvent::SwitchToggle { event } => {
+                use smithay::backend::input::{Switch, SwitchState, SwitchToggleEvent};
+                if event.switch() == Some(Switch::Lid) {
+                    self.lid_changed(event.state() == SwitchState::On);
+                }
+            }
             InputEvent::DeviceAdded { device } => {
                 self.boot_device(&device, true);
                 self.tablet_device(&device, true)

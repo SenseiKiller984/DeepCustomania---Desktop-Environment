@@ -15,8 +15,20 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Namespaces the compositor answers for.
-pub const NAMESPACES: &[&str] =
-    &["grid", "channel", "window", "compositor", "session", "telemetry", "display", "keys", "remote", "boot", "picker"];
+pub const NAMESPACES: &[&str] = &[
+    "grid",
+    "channel",
+    "window",
+    "compositor",
+    "session",
+    "telemetry",
+    "display",
+    "keys",
+    "remote",
+    "boot",
+    "picker",
+    "power",
+];
 
 #[derive(Debug)]
 pub(crate) enum Pending {
@@ -147,7 +159,7 @@ impl Neon {
                 }
                 self.ipc.call(
                     "events.subscribe",
-                    json!({"topics": ["config.changed", "sound.spectrum", "theme.changed", "icons.changed", "board.changed", "profile.changed"]}),
+                    json!({"topics": ["config.changed", "sound.spectrum", "theme.changed", "icons.changed", "board.changed", "profile.changed", "mixer.osd", "media.command"]}),
                     Pending::Ignore("events.subscribe".into()),
                 );
                 self.ipc.call("config.get", json!({}), Pending::ConfigGet);
@@ -195,6 +207,7 @@ impl Neon {
                 match ev.topic.as_str() {
                     "config.changed" => self.apply_changes(&ev.data),
                     "board.changed" => self.board_unread_from(&ev.data),
+                    "mixer.osd" | "media.command" => self.show_osd(&ev.topic, &ev.data),
                     "profile.changed" => self.ipc.call("profile.list", Value::Null, Pending::Profiles),
                     // The active pack was re-installed: same name, new files.
                     "theme.changed" | "icons.changed" if ev.data["reinstalled"] == true => {
@@ -273,6 +286,7 @@ impl Neon {
             tracing::warn!("no usable hotkeys configured");
         }
         self.hotkeys = hotkeys;
+        self.update_lid_inhibitor();
         if keyboard_changed {
             let kb = self.cfg.input.keyboard.clone();
             let keyboard = self.seat.get_keyboard().expect("keyboard");
@@ -613,6 +627,7 @@ impl Neon {
                 "locked": self.locked(),
                 "shader": self.shader.to_json(self.assets.shader_path()),
                 "board_unread": self.board_unread,
+                "osd": self.osd_now().map(|(o, _)| o.caption()),
                 "profile": self.profiles.list["active"],
             })),
             "compositor.pointer" | "compositor.click" => {
@@ -698,6 +713,33 @@ impl Neon {
             "remote.state" => Ok(self.remotes_json()),
             "boot.state" => Ok(self.boot_state()),
             "picker.state" => Ok(self.profiles_json()),
+            "power.state" => Ok(self.power_json()),
+            "power.profile" => match p.get("profile").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                None => Err(RpcError::invalid_params("`profile` is required")),
+                Some(profile) => self
+                    .set_power_profile(profile)
+                    .map(|()| self.power_json())
+                    .map_err(|e| RpcError::new(code::INVALID_PARAMS, e)),
+            },
+            "power.lid" => match p.get("closed").and_then(Value::as_bool) {
+                None => Err(RpcError::invalid_params("`closed` is required")),
+                Some(closed) => {
+                    self.lid_changed(closed);
+                    Ok(self.power_json())
+                }
+            },
+            "power.action" => {
+                let name = p.get("action").and_then(Value::as_str).unwrap_or_default();
+                match serde_json::from_value::<neontv_config::schema::PowerAction>(json!(name)) {
+                    Ok(action) => {
+                        self.power_action(action);
+                        Ok(self.power_json())
+                    }
+                    Err(_) => {
+                        Err(RpcError::invalid_params("action is nothing, blank, lock, suspend, hibernate or poweroff"))
+                    }
+                }
+            }
             "picker.open" => {
                 if self.profiles.all().is_empty() {
                     Err(RpcError::new(code::NOT_FOUND, "no profiles"))

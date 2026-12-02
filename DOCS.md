@@ -298,6 +298,18 @@ Every connected display lights up (headless: every `--size`), unless `display.ou
 
 The Options channel's Display item arranges screens graphically ([13](#13-options-channel)); `display.list` and `display.identify` are the IPC side.
 
+### 4.11b Power (NeonPower)
+
+The compositor reads the battery every 10 s (`/sys/class/power_supply`): its charge, whether it charges, time left or to full, and whether the computer is plugged in. It shows at the top right of the grid (`power.show_battery`), with ⚡ while charging. Falling below `power.low_percent` while discharging posts a notice to NeonBoard and shows it on screen; below `power.critical_percent` it posts another and runs `power.critical_action` (hibernate by default).
+
+**Power profiles** (Performance, Balanced, Power Saver) come from power-profiles-daemon on the system bus; switch them in the Options channel's Power item or with `power.profile`, and let `power.profile_on_ac` / `power.profile_on_battery` switch when the plug changes.
+
+**The lid.** Closing it runs `power.lid_close` on battery, `power.lid_close_on_ac` on mains and `power.lid_close_docked` while another screen is connected: `nothing`, `blank` (screens off until input), `lock` (`power.lock_command`, a locker using ext-session-lock), `suspend`, `hibernate` or `poweroff`, or `system` to leave it to logind's settings. In a real session NeonTV holds logind's `handle-lid-switch` inhibitor (through `systemd-inhibit`) while any of them is its own to act on. Suspend, hibernate and power-off use `systemctl`. Idle inhibition ([4.5](#45-protocols)) keeps the screen on while a video plays.
+
+### 4.11c On-screen display
+
+When the volume or the microphone changes from a key, a pad or a remote, or a media key reaches a player, a card at the top of the primary screen shows the level (in the warning colour above 100 %) or the track, and fades after about a second and a half. Low-battery warnings use it too.
+
 ### 4.12 Locking and idle
 
 Screen lockers that speak ext-session-lock (swaylock, gtklock, …) lock the session: from the moment a locker asks until it unlocks, only its surface shows and only it gets input, and the locker is told the session is locked once a frame without the session has been drawn. A second locker is refused while the first lives; if a locker crashes the screen stays locked and a new locker can take over. `session.locked` events report it, as does `compositor.state.locked`.
@@ -949,7 +961,7 @@ Layout of the Options channel pages.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `settings_menu.pages` | array of array of string | *(see `config get --layer defaults`)* | Items on each Options page. Item ids: `display`, `avatar`, `remote`, `keys`, `audio`, `theme`, `icons`, `sounds`, `input`, `gamepad`, `hotkeys`, `cursor`, `store`, `files`, `telemetry`, `modes`, `system`. |
+| `settings_menu.pages` | array of array of string | *(see `config get --layer defaults`)* | Items on each Options page. Item ids: `display`, `avatar`, `power`, `remote`, `keys`, `audio`, `theme`, `icons`, `sounds`, `input`, `gamepad`, `hotkeys`, `cursor`, `store`, `files`, `telemetry`, `modes`, `system`. |
 | `settings_menu.wrap_pages` | boolean | `true` | Paging past the last page wraps around. |
 | `settings_menu.show_page_numbers` | boolean | `true` | Show "page 1/3" style numbering. |
 
@@ -1028,6 +1040,23 @@ NeonBoard, the message board: memos, notices and daily activity.
 | `board.system_notices` | boolean | `true` | Post notices about the system: how start-up went, Homebrew Store installs and removals, configuration errors. |
 | `board.track_activity` | boolean | `true` | Count how long each channel is used each day. |
 | `board.badge` | boolean | `true` | Show the number of unread notices on the corner button that opens the board. |
+
+#### `[power]`
+
+NeonPower: battery, power profiles and the lid.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `power.lid_close` | enum | `"suspend"` | What closing the lid does on battery. Values: `system` (Leave it to the system (logind's own settings)), `nothing` (Do nothing), `blank` (Turn the screens off until there is input), `lock` (Lock the session (`power.lock_command`)), `suspend` (Suspend to RAM), `hibernate` (Hibernate to disk), `poweroff` (Power off). |
+| `power.lid_close_on_ac` | enum | `"suspend"` | What closing the lid does on mains power. Values: `system` (Leave it to the system (logind's own settings)), `nothing` (Do nothing), `blank` (Turn the screens off until there is input), `lock` (Lock the session (`power.lock_command`)), `suspend` (Suspend to RAM), `hibernate` (Hibernate to disk), `poweroff` (Power off). |
+| `power.lid_close_docked` | enum | `"nothing"` | What closing the lid does while another screen is connected. Values: `system` (Leave it to the system (logind's own settings)), `nothing` (Do nothing), `blank` (Turn the screens off until there is input), `lock` (Lock the session (`power.lock_command`)), `suspend` (Suspend to RAM), `hibernate` (Hibernate to disk), `poweroff` (Power off). |
+| `power.lock_command` | array of string | `["swaylock","-f"]` | The screen locker for the `lock` action (it must support ext-session-lock). |
+| `power.low_percent` | integer | `15` | Post a notice (and show it on screen) when the battery falls below this percentage. Range 0–100. |
+| `power.critical_percent` | integer | `5` | Below this percentage, do `critical_action`. Range 0–100. |
+| `power.critical_action` | enum | `"hibernate"` | What to do when the battery is critically low. Values: `system` (Leave it to the system (logind's own settings)), `nothing` (Do nothing), `blank` (Turn the screens off until there is input), `lock` (Lock the session (`power.lock_command`)), `suspend` (Suspend to RAM), `hibernate` (Hibernate to disk), `poweroff` (Power off). |
+| `power.profile_on_battery` | string | `""` | Power profile to switch to when unplugged (`power-saver`, `balanced`, `performance`; empty: leave it). |
+| `power.profile_on_ac` | string | `""` | Power profile to switch to when plugged in (empty: leave it). |
+| `power.show_battery` | boolean | `true` | Show the battery at the top right of the grid. |
 
 #### `[profiles]`
 
@@ -1172,6 +1201,12 @@ Clients can publish their own topics with `events.emit`. Topics in the daemon's 
 | `board.changed` | `action` (`posted`, `read`, `deleted`), `id`, `kind`, `day`, `unread` — from neontvd |
 | `profile.changed` | `action` (`created`, `updated`, `deleted`, `selected`), `id`, `active` — from neontvd |
 | `picker.changed` | `open` — "Who's here?" appeared or went away |
+| `mixer.changed` | `output`, `volume`, `muted`, `input`, `mic_volume`, `mic_muted`, `streams` — from the sound service, after any change |
+| `mixer.osd` | `kind` (`volume`, `mic`, `app`), `label`, `value`, `muted` — a key changed a level (the compositor shows it) |
+| `media.command` | `action`, `player`, `title`, `artist` |
+| `power.changed` | as `power.state` — the battery, the plug or the profile changed |
+| `power.lid` | `closed`, `action`, `docked` |
+| `power.action` | `action` — a power action ran |
 | `display.changed` | `layout`, `screens: [{name, x, y, w, h, primary, mirror, channel}]` — the screens or their arrangement changed |
 | `display.night_light` | `temperature`, `strength` — night light's temperature changed |
 | `telemetry.sample` | as `telemetry.get` (without histories), every sample while `telemetry.enabled` |
@@ -1184,7 +1219,7 @@ A component claims a namespace with `provider.register {"namespace": "grid"}`. C
 
 Reserved namespaces: `neontv`, `config`, `mode`, `events`, `provider`, `pkg`, `process`, `theme`, `icons`, `client`, `ipc`.
 
-`neontv-compositor` provides `grid`, `channel`, `window`, `compositor`, `session`, `telemetry`, `display`, `keys`, `remote`, `boot` and `picker`; `neontv-sound` provides `sound`; and while they run, `neontv-store` provides `store`, `neontv-settings` `settings`, `neontv-files` `files`, `neontv-board` `boardview` and the password prompt `polkit`. neontvd itself keeps the board (`board`) and the profiles (`profile`) (see [7.5](#75-method-reference)). The default hotkeys and corner buttons call them.
+`neontv-compositor` provides `grid`, `channel`, `window`, `compositor`, `session`, `telemetry`, `display`, `keys`, `remote`, `boot`, `picker` and `power`; `neontv-sound` provides `sound`, `mixer` and `media`; and while they run, `neontv-store` provides `store`, `neontv-settings` `settings`, `neontv-files` `files`, `neontv-board` `boardview` and the password prompt `polkit`. neontvd itself keeps the board (`board`) and the profiles (`profile`) (see [7.5](#75-method-reference)). The default hotkeys and corner buttons call them.
 
 ### 7.5 Method reference
 
@@ -1333,6 +1368,17 @@ The synthetic input methods exist for automation and tests (the headless backend
 | `sound.state` | – | `output`, `output_error`, `audible`, `devices`, `sfx` (`enabled`, `pack`, `played`, `last`), `jingle` (the channel whose jingle is playing), `music` (`enabled`, `scene`, `track`, `volume`, `ducked`, `error`), `visualizer` (`enabled`, `active`, `capturing`, `error`) |
 | `sound.cues` | – | `pack`, `cues: {cue: file}`, `tracks: {scene: file}`, `available: [{cue, when}]` |
 | `sound.jingle` | `channel` (its generated tune) or `file` | `played`, `channel`, `generated`, `seconds`, `notes`, `audible` |
+| `mixer.state` | – | `available` (or `error`), `outputs` / `inputs: [{id, index, label, icon, volume, muted, default}]`, `streams` / `recordings: [{index, app, title, icon, volume, muted, device, corked}]`, `default_output`, `default_input`, `summary` |
+| `mixer.default` | `kind` (`output`, `input`), `id` | sets the default device; the state |
+| `mixer.volume` | `target` (`output`, `input`, `output:<id>`, `input:<id>`, `stream:<index>`, `recording:<index>`; default `output`), `value` (0–1.5) or `delta` (a number, or `step` / `-step`), `osd` | the state |
+| `mixer.mute` / `mixer.mic_mute` | `target` (default `output` / `input`), `muted` (default: toggle), `osd` | the state |
+| `mixer.move` | `stream`, `output` | plays an application on another output; the state |
+| `media.state` | – | `players: [{bus, name, status, title, artist, album}]`, `active` |
+| `media.play_pause` / `play` / `pause` / `next` / `previous` / `stop` | `player` (optional) | sends it to the player; `player`, `action` |
+| `power.state` | – | `battery` (`percent`, `status`, `minutes` left or to full), `ac`, `profiles` (`active`, `available`), `lid_closed`, `lid_inhibited` |
+| `power.profile` | `profile` | switches the power profile |
+| `power.lid` | `closed` | as if the lid closed or opened (runs the lid action) |
+| `power.action` | `action` (`nothing`, `blank`, `lock`, `suspend`, `hibernate`, `poweroff`) | runs it now |
 | `sound.visualizer` | `active` (default `true`) | the visualiser state; `true` leases capture for 5 s (renew to keep it), `false` stops it |
 
 **Store** (provided by `neontv-store` while the Store runs, see [8.6](#86-the-store-app))
@@ -1356,6 +1402,7 @@ The synthetic input methods exist for automation and tests (the headless backend
 | `settings.page` | `page` | shows an item page (0-based) |
 | `settings.set` | `path`, `value` | sets a key of the open item, applied live and saved (`NOT_FOUND` for keys not on it) |
 | `settings.screen` | `output`, and `key` + `value` (`layout`, `primary`, `mode`, `transform`, `scale`, `enabled`, `channel`) or `x` + `y` (move, snapping to the other screens' edges) | as the Display item's screen panel; the state includes `screens` and `screen` |
+| `settings.mixer` | `action`: `default` (`kind`, `id`), `volume` (`target`, `value`), `mute` (`target`, `muted`), `move` (`stream`, `output`) | as the Audio item's controls; the state includes `mixer` (the summary) and `power` |
 | `settings.avatar` | `action`: `new` (`name` optional: "Player N"), `edit` (`id`), `part` (`part`), `set` (`value`, `part` optional), `random`, `name` (`name`), `color` (`value`: an accent index), `activate`, `delete` | as the NeonAvatar studio's buttons, on the profile being edited; the state includes `profiles` and `studio` |
 | `settings.remote` | `action`: `search`, `stop`, `pair`, `forget` (with `address`), `calibrate` | as the NeonRemote item's buttons; the state includes `bluetooth` (`adapter`, `discovering`, `remotes`, `error`, `busy`) and `remote_cards` |
 
@@ -1461,6 +1508,10 @@ Changes run as jobs, **one at a time**, because every system package manager hol
 **Music.** Each scene (`grid`, `store`, `settings`, `files`) loops `audio.bgm.tracks.<scene>`, else the pack's `[music]` track (the built-in pack has none). Opening the Store, Options or Storage channel switches scene with an `audio.bgm.fade_ms` cross-fade; opening an app channel fades the music out when `audio.bgm.duck_in_channels` is on and pauses it, and returning to the grid brings it back. In Store mode the home scene is `store`.
 
 **Visualiser.** While the compositor shows the Audio Visualizer (tile or channel) it renews a lease (`sound.visualizer`). The service then runs `audio.visualizer.command` — by default `parec` on the default sink's monitor, which works with PulseAudio and PipeWire (pipewire-pulse) — reads signed 16-bit mono PCM at `audio.visualizer.rate`, computes `audio.visualizer.bands` log-spaced bands (50 Hz–9 kHz, Hann-windowed FFT, fast attack and slow decay) and publishes them as `sound.spectrum` events at `audio.visualizer.fps`. Capture stops 5 s after the last renewal. A missing command is reported in `sound.state` and retried every 10 s, or at once when the settings change.
+
+**NeonMixer.** The service also drives the system's audio through `pactl` (PipeWire with pipewire-pulse, or PulseAudio): the output and microphone in use, their volumes (up to 150 %) and mute, each application's volume and mute, and which output it plays to. `pactl subscribe` keeps it current, whoever makes a change, and every change is published as `mixer.changed`. The volume keys change the volume by `audio.volume_step` (turning it up also unmutes), the mute and mic-mute keys toggle; when they do — and `audio.osd` is on — the compositor shows the level at the top of the screen. The Options channel's Audio item shows the outputs, microphones and applications as switches and sliders ([13](#13-options-channel)). Without `pactl`, `mixer.state` says why.
+
+**Media keys.** Play/pause, next, previous and stop go to MPRIS2 players on the session bus (`media.*`): the one playing, else the one that played last, else a paused one. The compositor shows what was done and to which track.
 
 **Output.** `audio.output_device` is `default` or part of a device name; the device opens again when it changes. Without a usable device (or with `--silent`) everything still runs and `sound.state` reports what would have played.
 
@@ -1686,11 +1737,13 @@ The built-in `neon-default` pack provides every shell glyph and inherits `hicolo
 | Item | What it edits |
 |---|---|
 | Display | the screens drawn to scale: drag them into place (Extend; edges snap together and every position is saved), pick one to set its resolution and refresh, rotation, scale, whether it is on, primary, and the channel it shows; Mirror/Extend and *Identify*; plus the other `display.*` keys, night light included |
-| Audio, Input, Gamepad, Pointer, Homebrew Store, Storage, Telemetry, Hotkeys, Sounds | every key under its sections: toggles, choice chips, sliders with steps and ranges, text fields, colours, and raw JSON for lists and maps |
+| Input, Gamepad, Pointer, Homebrew Store, Storage, Telemetry, Hotkeys, Sounds | every key under its sections: toggles, choice chips, sliders with steps and ranges, text fields, colours, and raw JSON for lists and maps |
 | Theme, Icons | the installed packs as cards (click to switch live), accent colour swatches (`theme.overrides.accent` and the tile glow), and the related keys |
 | Sounds | plays each cue to try it |
 | NeonRemote | remotes BlueZ knows about: *Search* (powers the adapter and discovers for 40 s; press SYNC or 1 and 2 on the remote), *Pair* (pairs, trusts so it reconnects by itself, connects), *Forget*; each connected one with its player number and battery; *Calibrate pointer*; and the `remote.*` keys |
 | NeonKeys | the on-screen keyboard's keys |
+| Audio | NeonMixer: the outputs and microphones as switches with their volume and mute, each application playing with its volume, mute and output; then the `audio.*` keys |
+| Power | the battery (charge, charging or not, time left, mains), the power profile as switches, and the `power.*` keys (lid actions, low and critical battery, profiles per plug) |
 | NeonAvatar | the profiles as cards (*New profile* adds one); the studio for the one picked: a large preview, its name and favourite colour, the parts — face, skin, hair, hair colour, eyes, eye colour, brows, nose, mouth, glasses, beard, blush, shirt, background — each a row of choices or swatches, applied and saved at once; *Surprise me*, *Use this profile*, *Delete profile*; and `profiles.*` |
 | Modes | the six modes as cards; picking one switches live and saves `general.mode` |
 | System | the session, versions, backends and paths; save everything, reload the files, or leave the session |

@@ -15,7 +15,7 @@ pub mod screens;
 mod ui {
     slint::slint! {
         #[edition = "1.19"]
-        export { OptionsWindow, ItemTile, Row, PackCard, ModeCard, Pair, Palette, ScreenBox, Choice, RemoteCard, ProfileCard, PartChoice } from "../ui/options.slint";
+        export { OptionsWindow, ItemTile, Row, PackCard, ModeCard, Pair, Palette, ScreenBox, Choice, RemoteCard, ProfileCard, PartChoice, MixDevice, MixStream } from "../ui/options.slint";
     }
 }
 
@@ -60,6 +60,10 @@ enum Pending {
     Displays,
     Remotes,
     Profiles,
+    /// `mixer.state` (or a change's answer).
+    Mixer,
+    /// The compositor's `power.state`.
+    Power,
     /// A profile was made: edit it.
     ProfileMade,
     Info(&'static str),
@@ -99,6 +103,10 @@ pub struct Options {
     profiles: Value,
     studio_id: Option<String>,
     studio_part: String,
+    /// NeonMixer: the sound service's `mixer.state`.
+    mixer: Value,
+    /// NeonPower: the compositor's `power.state`.
+    power: Value,
 }
 
 impl std::fmt::Debug for Options {
@@ -143,6 +151,8 @@ pub fn main_with_args(args: Args) -> anyhow::Result<()> {
         profiles: Value::Null,
         studio_id: None,
         studio_part: "face".into(),
+        mixer: Value::Null,
+        power: Value::Null,
     });
     wire(&ui);
     with_app::<Options, _>(Options::refresh);
@@ -195,6 +205,23 @@ fn wire(ui: &OptionsWindow) {
             o.refresh();
         })
     };
+    let mix = |action: &'static str, params: Value| {
+        go(move |o| {
+            if let Err(e) = o.mixer_action(action, &params) {
+                o.status = e;
+            }
+            o.refresh();
+        })
+    };
+    ui.on_power_profile(|p| {
+        go(|o| {
+            let _ = o.calls.call("power.profile", json!({"profile": p.as_str()}), Pending::Power);
+        })
+    });
+    ui.on_mix_default(move |kind, id| mix("default", json!({"kind": kind.as_str(), "id": id.as_str()})));
+    ui.on_mix_volume(move |target, v| mix("volume", json!({"target": target.as_str(), "value": f64::from(v) / 100.0})));
+    ui.on_mix_mute(move |target, m| mix("mute", json!({"target": target.as_str(), "muted": m})));
+    ui.on_mix_move(move |stream, output| mix("move", json!({"stream": stream, "output": output.as_str()})));
     ui.on_avatar_edit(move |id| av("edit", json!({"id": id.as_str()})));
     ui.on_avatar_new(move || av("new", Value::Null));
     ui.on_avatar_part(move |p| av("part", json!({"part": p.as_str()})));
@@ -234,6 +261,8 @@ impl App for Options {
                         "remote.connected",
                         "remote.disconnected",
                         "profile.changed",
+                        "mixer.changed",
+                        "power.changed",
                     ],
                     Pending::Ignore,
                 );
@@ -264,6 +293,12 @@ impl App for Options {
                 }
                 "theme.changed" | "icons.changed" => self.load_extra(),
                 "display.changed" if self.item.is_some_and(|i| i.extra == Extra::Displays) => self.load_extra(),
+                "power.changed" if self.item.is_some_and(|i| i.extra == Extra::Power) => self.power = ev.data.clone(),
+                "mixer.changed" if self.item.is_some_and(|i| i.extra == Extra::Mixer) => {
+                    if !self.calls.any(|p| matches!(p, Pending::Mixer)) {
+                        let _ = self.calls.call("mixer.state", Value::Null, Pending::Mixer);
+                    }
+                }
                 "profile.changed" if self.item.is_some_and(|i| i.extra == Extra::Avatars) => {
                     let _ = self.calls.call("profile.list", Value::Null, Pending::Profiles);
                 }
@@ -315,6 +350,8 @@ impl Options {
             Pending::Displays => self.displays = v,
             Pending::Remotes => self.remotes = v,
             Pending::Profiles => self.profiles = v,
+            Pending::Mixer => self.mixer = v,
+            Pending::Power => self.power = v,
             Pending::ProfileMade => {
                 self.studio_id = v["id"].as_str().map(str::to_owned);
                 self.status = format!("Made {}: dress them up below", v["name"].as_str().unwrap_or("a profile"));
@@ -370,6 +407,12 @@ impl Options {
             }
             Extra::Avatars => {
                 let _ = self.calls.call("profile.list", Value::Null, Pending::Profiles);
+            }
+            Extra::Mixer => {
+                let _ = self.calls.call("mixer.state", Value::Null, Pending::Mixer);
+            }
+            Extra::Power => {
+                let _ = self.calls.call("power.state", Value::Null, Pending::Power);
             }
             Extra::Remotes => {
                 let _ = self.calls.call("remote.state", Value::Null, Pending::Remotes);
@@ -781,6 +824,8 @@ impl Options {
             Extra::Displays => "displays",
             Extra::Remotes => "remotes",
             Extra::Avatars => "avatars",
+            Extra::Mixer => "mixer",
+            Extra::Power => "power",
         };
         ui.set_extra(extra.into());
         ui.set_packs(model(self.pack_cards()));
@@ -826,6 +871,32 @@ impl Options {
         if item.extra == Extra::Avatars {
             self.studio_to_ui(&ui);
         }
+        if item.extra == Extra::Mixer {
+            self.mixer_to_ui(&ui);
+        }
+        if item.extra == Extra::Power {
+            ui.set_power_info(self.power_info().into());
+            let p = &self.power["profiles"];
+            let active = p["active"].as_str().unwrap_or_default();
+            let chips: Vec<ui::Choice> = p["available"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(|name| ui::Choice {
+                    label: match name {
+                        "performance" => "Performance",
+                        "balanced" => "Balanced",
+                        "power-saver" => "Power Saver",
+                        other => other,
+                    }
+                    .into(),
+                    value: name.into(),
+                    current: name == active,
+                })
+                .collect();
+            ui.set_power_profiles(model(chips));
+        }
         if item.extra == Extra::Remotes {
             ui.set_remote_cards(model(self.remote_cards()));
             ui.set_remote_searching(self.bt_snap.discovering);
@@ -855,6 +926,8 @@ impl Options {
             },
             "remote_cards": self.remote_cards().iter().map(|c| json!({"address": c.address.as_str(), "title": c.title.as_str(), "status": c.status.as_str()})).collect::<Vec<_>>(),
             "profiles": self.profile_list().iter().map(|p| json!({"id": p["id"], "name": p["name"], "active": p["id"] == self.profiles["active"]})).collect::<Vec<_>>(),
+            "power": self.power,
+            "mixer": if self.mixer.is_null() { Value::Null } else { self.mixer["summary"].clone() },
             "studio": self.studio_profile().map(|p| json!({"id": p["id"], "name": p["name"], "avatar": p["avatar"], "color": p["color"], "part": self.studio_part})),
         })
     }
@@ -896,6 +969,10 @@ impl Options {
                     return Err(RpcError::new(code::NOT_FOUND, format!("{path} is not on the open item")));
                 }
                 self.set(&path, value);
+            }
+            "settings.mixer" => {
+                let action = params["action"].as_str().unwrap_or_default().to_owned();
+                self.mixer_action(&action, params).map_err(RpcError::invalid_params)?;
             }
             "settings.avatar" => {
                 let action = params["action"].as_str().unwrap_or_default().to_owned();
@@ -1024,6 +1101,95 @@ impl Options {
             _ => self.status = format!("no remote {address:?}"),
         }
         self.refresh();
+    }
+
+    fn power_info(&self) -> String {
+        let p = &self.power;
+        if p.is_null() {
+            return "Asking the compositor…".into();
+        }
+        let ac = match p["ac"].as_bool() {
+            Some(true) => "plugged in",
+            Some(false) => "on battery",
+            None => "",
+        };
+        match p["battery"].as_object() {
+            None => {
+                format!("No battery: mains power{}", if ac.is_empty() { String::new() } else { format!(" ({ac})") })
+            }
+            Some(b) => {
+                let left = b.get("minutes").and_then(Value::as_u64).map(|m| {
+                    let what =
+                        if b.get("status").and_then(Value::as_str) == Some("Charging") { "until full" } else { "left" };
+                    format!(" · {} h {:02} min {what}", m / 60, m % 60)
+                });
+                format!(
+                    "{}% · {}{}{}",
+                    b.get("percent").and_then(Value::as_u64).unwrap_or(0),
+                    b.get("status").and_then(Value::as_str).unwrap_or("unknown").to_lowercase(),
+                    left.unwrap_or_default(),
+                    if ac.is_empty() { String::new() } else { format!(" · {ac}") }
+                )
+            }
+        }
+    }
+
+    /// The mixer panel's controls (and `settings.mixer`).
+    fn mixer_action(&mut self, action: &str, p: &Value) -> Result<(), String> {
+        let (method, params) = match action {
+            "default" => ("mixer.default", json!({"kind": p["kind"], "id": p["id"]})),
+            "volume" => ("mixer.volume", json!({"target": p["target"], "value": p["value"]})),
+            "mute" => ("mixer.mute", json!({"target": p["target"], "muted": p["muted"]})),
+            "move" => ("mixer.move", json!({"stream": p["stream"], "output": p["output"]})),
+            _ => return Err("action is default, volume, mute or move".into()),
+        };
+        self.calls.call(method, params, Pending::Mixer)
+    }
+
+    fn mixer_to_ui(&self, ui: &OptionsWindow) {
+        let m = &self.mixer;
+        let available = m["available"] == true;
+        ui.set_mix_available(available);
+        ui.set_mix_note(
+            if m.is_null() {
+                "Asking the sound service…".to_owned()
+            } else {
+                format!(
+                    "The sound service cannot reach the sound server ({}). Install PipeWire (with pipewire-pulse) or PulseAudio and its pactl.",
+                    m["error"].as_str().unwrap_or("not running")
+                )
+            }
+            .into(),
+        );
+        let devices = |list: &Value| -> Vec<ui::MixDevice> {
+            list.as_array()
+                .into_iter()
+                .flatten()
+                .map(|d| ui::MixDevice {
+                    id: d["id"].as_str().unwrap_or_default().into(),
+                    label: d["label"].as_str().unwrap_or_default().into(),
+                    volume: (d["volume"].as_f64().unwrap_or(0.0) * 100.0).round() as f32,
+                    muted: d["muted"] == true,
+                    current: d["default"] == true,
+                })
+                .collect()
+        };
+        ui.set_mix_outputs(model(devices(&m["outputs"])));
+        ui.set_mix_inputs(model(devices(&m["inputs"])));
+        let streams: Vec<ui::MixStream> = m["streams"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|s| ui::MixStream {
+                index: s["index"].as_i64().unwrap_or(0) as i32,
+                app: s["app"].as_str().unwrap_or_default().into(),
+                title: s["title"].as_str().unwrap_or_default().into(),
+                volume: (s["volume"].as_f64().unwrap_or(0.0) * 100.0).round() as f32,
+                muted: s["muted"] == true,
+                device: s["device"].as_str().unwrap_or_default().into(),
+            })
+            .collect();
+        ui.set_mix_streams(model(streams));
     }
 
     fn profile_list(&self) -> Vec<Value> {

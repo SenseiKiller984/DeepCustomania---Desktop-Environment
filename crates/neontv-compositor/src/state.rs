@@ -153,6 +153,10 @@ pub struct Neon {
     pub board_unread: usize,
     /// NeonAvatar: profiles, the grid's avatar chip and the picker.
     pub profiles: crate::profiles::Profiles,
+    /// The on-screen display and when it appeared.
+    pub osd: Option<(crate::osd::Osd, f64)>,
+    /// NeonPower: battery, profiles, lid.
+    pub power: crate::power::Power,
     /// A pointer press on the shell, waiting for its release or a hold.
     pub press: Option<crate::input::Press>,
     pub press_id: u64,
@@ -281,6 +285,8 @@ impl Neon {
             boot: crate::boot::Boot::default(),
             board_unread: 0,
             profiles: crate::profiles::Profiles::default(),
+            osd: None,
+            power: crate::power::Power::default(),
             press: None,
             press_id: 0,
             ipc,
