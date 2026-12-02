@@ -270,6 +270,15 @@ impl AssetEngine {
         })
     }
 
+    /// An SVG document (given as text) rasterised to `w`×`h`.
+    pub fn svg_data(&mut self, data: &str, w: u32, h: u32) -> Option<Raster> {
+        let key = hash_of(("svg-data", data, w, h));
+        self.cached(key, |_| {
+            let tree = raster::parse_svg(data.as_bytes()).map_err(|e| tracing::warn!("svg: {e}")).ok()?;
+            raster::render_svg(&tree, w, h, Fit::Contain)
+        })
+    }
+
     fn family_for(&self, spec: &FontSpec, role: &str) -> String {
         if spec.family == "theme" {
             self.theme_fonts.get(role).cloned().unwrap_or_else(|| default_family(role).into())

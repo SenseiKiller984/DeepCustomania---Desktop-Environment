@@ -314,7 +314,12 @@ fn clock_key(time: &str, hidden: bool, date: &str) -> String {
 /// animating, the clock text changed or the background animates.
 pub fn needs_render(neon: &Neon) -> bool {
     let now = neon.now();
-    if neon.dirty || neon.grid.animating(now) || neon.screencopy.urgent() || neon.boot.active {
+    if neon.dirty
+        || neon.grid.animating(now)
+        || neon.screencopy.urgent()
+        || neon.boot.active
+        || neon.profiles.picker.is_some()
+    {
         return true;
     }
     if neon.visual.animated && now - neon.visual.last_anim_ms >= BACKGROUND_FRAME_MS {
@@ -621,6 +626,94 @@ fn screen_overlays<R>(
             sc.rect(format!("{prefix}/identify/bg"), back, with_alpha([0.0, 0.0, 0.0, 1.0], 0.75));
             sc.image_at(&format!("{prefix}/identify"), &r, back.x + pad, back.y + pad, 1.0);
         }
+    }
+}
+
+/// The unread count on a corner button.
+#[allow(clippy::too_many_arguments)]
+fn corner_badge<R>(
+    sc: &mut Scene<'_, R>,
+    assets: &mut AssetEngine,
+    cfg: &neontv_config::Config,
+    pal: &Palette,
+    key: &str,
+    rect: Rect,
+    n: usize,
+    alpha: f64,
+) where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Clone + Send + 'static,
+{
+    let d = (rect.w * 0.34).max(22.0);
+    let r = Rect::new(rect.right() - d * 0.8, rect.y - d * 0.2, d, d);
+    if let Some(disc) = assets.disc(px(d, sc.scale), pal.urgent, pal.background, (2.0 * sc.scale) as f32) {
+        sc.image(&format!("{key}/badge"), &disc, r, alpha);
+    }
+    let text = if n > 99 { "99+".to_owned() } else { n.to_string() };
+    let mut font = cfg.fonts.ui.clone();
+    font.weight = 800;
+    if let Some(t) = assets.text(&text, &font, "ui", sc.scale, pal.text, None) {
+        let (w, h) = sc.natural(&t);
+        sc.image_at(&format!("{key}/badge-text"), &t, r.center().x - w / 2.0, r.center().y - h / 2.0, alpha);
+    }
+}
+
+/// "Who's here?": a card per profile, the highlighted one raised.
+#[allow(clippy::too_many_arguments)]
+fn draw_picker<R>(
+    sc: &mut Scene<'_, R>,
+    assets: &mut AssetEngine,
+    cfg: &neontv_config::Config,
+    pal: &Palette,
+    area: Rect,
+    sel: usize,
+    cards: &[(String, String)],
+    now: f64,
+) where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Clone + Send + 'static,
+{
+    sc.rect("picker/dim", area, faded(pal.background, 0.92).to_f32());
+    let title = sized(&cfg.fonts.title, 2.2, Some(800));
+    if let Some(t) = assets.text("Who's here?", &title, "title", sc.scale, pal.text, None) {
+        let (w, _) = sc.natural(&t);
+        sc.image_at("picker/title", &t, area.x + (area.w - w) / 2.0, area.y + area.h * 0.14, 1.0);
+    }
+    let n = cards.len();
+    let nf = sized(&cfg.fonts.title, 1.2, Some(700));
+    for (i, (svg, name)) in cards.iter().enumerate() {
+        let mut r = crate::profiles::card_rect(area, i, n);
+        let on = i == sel;
+        if on {
+            r = r.inset(-8.0, -8.0, -8.0, -8.0);
+        }
+        let key = format!("picker/card{i}");
+        sc.rect(format!("{key}/bg"), r, if on { faded(pal.accent, 0.16) } else { pal.surface }.to_f32());
+        let glow = if on { 0.6 + 0.4 * (now / 380.0).sin().abs() } else { 1.0 };
+        sc.outline(
+            &key,
+            r,
+            if on { 3.0 } else { 1.0 },
+            faded(if on { pal.accent } else { pal.tile_frame }, glow).to_f32(),
+        );
+        let d = r.w * 0.78;
+        let face = Rect::new(r.center().x - d / 2.0, r.y + r.w * 0.1, d, d);
+        if let Some(img) = assets.svg_data(svg, px(d, sc.scale), px(d, sc.scale)) {
+            sc.image(&format!("{key}/avatar"), &img, face, 1.0);
+        }
+        if let Some(t) =
+            assets.text(name, &nf, "title", sc.scale, if on { pal.text } else { pal.text_dim }, Some(r.w - 16.0))
+        {
+            let (w, h) = sc.natural(&t);
+            sc.image_at(&format!("{key}/name"), &t, r.center().x - w / 2.0, r.bottom() - h - r.h * 0.08, 1.0);
+        }
+    }
+    let hint = sized(&cfg.fonts.ui, 1.3, None);
+    if let Some(t) =
+        assets.text("◀ ▶ choose · A to start · B to keep who's here", &hint, "ui", sc.scale, pal.text_dim, None)
+    {
+        let (w, h) = sc.natural(&t);
+        sc.image_at("picker/hint", &t, area.x + (area.w - w) / 2.0, area.bottom() - h - area.h * 0.1, 1.0);
     }
 }
 
@@ -1104,6 +1197,13 @@ where
     let label = output.as_ref().and_then(|o| identify_label(neon, &o.name()));
     let calibrate_target = neon.remotes.calibrating.map(crate::remote::Corner::target);
     let boot_view = BootView::of(neon);
+    let board_unread = if neon.cfg.board.badge { neon.board_unread } else { 0 };
+    // NeonAvatar: the grid's chip and the picker's cards (avatar SVG, name).
+    let card = |p: &serde_json::Value| {
+        (crate::profiles::avatar_svg(p, 256), p["name"].as_str().unwrap_or_default().to_owned())
+    };
+    let chip = neon.cfg.profiles.show_on_grid.then(|| neon.profiles.active()).flatten().map(|p| card(&p));
+    let picker = neon.profiles.picker.map(|sel| (sel, neon.profiles.all().iter().map(card).collect::<Vec<_>>()));
     // A spectrum counts while the sound service keeps it coming.
     let spectrum = neon.spectrum.as_ref().filter(|(_, at)| now - at < 1500.0).map(|(b, _)| b.clone());
     let assets = &mut neon.assets;
@@ -1354,16 +1454,31 @@ where
             // A theme may draw its own buttons.
             let themed = match b.target {
                 Target::CornerLeft => Some("options"),
-                Target::CornerRight => Some("storage"),
+                Target::CornerRight => Some("board"),
                 Target::PagePrev => Some("page_prev"),
                 Target::PageNext => Some("page_next"),
                 _ => None,
             }
             .and_then(|name| assets.button(name, px(b.rect.w, scale), px(b.rect.h, scale)));
+            // NeonBoard's corner button shows the unread notices.
+            let badge = match b.target {
+                Target::CornerLeft => Some(&cfg.grid.corner_buttons.left),
+                Target::CornerRight => Some(&cfg.grid.corner_buttons.right),
+                _ => None,
+            }
+            .filter(|spec| {
+                spec.call == "channel.open"
+                    && spec.params.as_ref().is_some_and(|p| p["channel"] == "board")
+                    && board_unread > 0
+            })
+            .map(|_| board_unread);
             if let Some(img) = themed {
                 let (w, ih) = sc.natural(&img);
                 let grow = 1.0 + 0.08 * h;
                 sc.image(&format!("{key}/themed"), &img, centered(b.rect, w * grow, ih * grow), (0.8 + 0.2 * h) * ga);
+                if let Some(n) = badge {
+                    corner_badge(&mut sc, assets, cfg, &pal, &key, b.rect, n, ga);
+                }
                 continue;
             }
             match b.target {
@@ -1397,6 +1512,9 @@ where
                         let y = b.rect.center().y - th / 2.0;
                         sc.image_at(&format!("{key}/caption"), &r, x, y, (0.7 + 0.3 * h) * ga);
                     }
+                    if let Some(n) = badge {
+                        corner_badge(&mut sc, assets, cfg, &pal, &key, b.rect, n, ga);
+                    }
                 }
                 Target::PagePrev | Target::PageNext => {
                     let left = b.target == Target::PagePrev;
@@ -1411,6 +1529,21 @@ where
                     }
                 }
                 _ => {}
+            }
+        }
+
+        // The active profile, top left.
+        if let Some((svg, name)) = &chip
+            && !bare
+        {
+            let r = crate::profiles::chip_rect(layout.output);
+            if let Some(img) = assets.svg_data(svg, px(r.w, scale), px(r.h, scale)) {
+                sc.image("profile/chip", &img, r, ga);
+            }
+            let f = sized(&cfg.fonts.ui, 1.25, Some(700));
+            if let Some(t) = assets.text(name, &f, "ui", scale, pal.text, Some(320.0)) {
+                let (_, th) = sc.natural(&t);
+                sc.image_at("profile/name", &t, r.right() + 12.0, r.center().y - th / 2.0, 0.9 * ga);
             }
         }
 
@@ -1835,6 +1968,9 @@ where
     screen_overlays(&mut sc, assets, cfg, &pal, "primary", layout.output, tint, label);
     if let Some((tx, ty)) = calibrate_target {
         calibration_target(&mut sc, assets, cfg, &pal, layout.output, tx, ty);
+    }
+    if let Some((sel, cards)) = &picker {
+        draw_picker(&mut sc, assets, cfg, &pal, layout.output, *sel, cards, now);
     }
     if let Some(b) = &boot_view {
         draw_boot(&mut sc, assets, cfg, &pal, layout.output, b);

@@ -16,7 +16,7 @@ use std::time::Duration;
 
 /// Namespaces the compositor answers for.
 pub const NAMESPACES: &[&str] =
-    &["grid", "channel", "window", "compositor", "session", "telemetry", "display", "keys", "remote", "boot"];
+    &["grid", "channel", "window", "compositor", "session", "telemetry", "display", "keys", "remote", "boot", "picker"];
 
 #[derive(Debug)]
 pub(crate) enum Pending {
@@ -32,6 +32,10 @@ pub(crate) enum Pending {
     Quiet,
     /// NeonBoot asking the sound service whether it runs.
     BootSound,
+    /// NeonBoard's unread count.
+    BoardState,
+    /// NeonAvatar profiles.
+    Profiles,
 }
 
 /// Connection to `neontvd` (optional: the compositor also runs standalone).
@@ -143,10 +147,12 @@ impl Neon {
                 }
                 self.ipc.call(
                     "events.subscribe",
-                    json!({"topics": ["config.changed", "sound.spectrum", "theme.changed", "icons.changed"]}),
+                    json!({"topics": ["config.changed", "sound.spectrum", "theme.changed", "icons.changed", "board.changed", "profile.changed"]}),
                     Pending::Ignore("events.subscribe".into()),
                 );
                 self.ipc.call("config.get", json!({}), Pending::ConfigGet);
+                self.ipc.call("board.state", Value::Null, Pending::BoardState);
+                self.ipc.call("profile.list", Value::Null, Pending::Profiles);
                 self.ipc.console_sub = None;
                 self.sync_console_feed();
             }
@@ -172,6 +178,8 @@ impl Neon {
                     }
                     (Some(Pending::Stats), Ok(v)) => self.on_ipc_stats(&v),
                     (Some(Pending::BootSound), r) => self.boot_sound_answer(r.map_err(|e| e.to_string())),
+                    (Some(Pending::BoardState), Ok(v)) => self.board_unread_from(&v),
+                    (Some(Pending::Profiles), Ok(v)) => self.profiles_loaded(v),
                     (Some(Pending::Console(method)), r) => {
                         self.console_result(&method, r);
                     }
@@ -186,6 +194,8 @@ impl Neon {
                 }
                 match ev.topic.as_str() {
                     "config.changed" => self.apply_changes(&ev.data),
+                    "board.changed" => self.board_unread_from(&ev.data),
+                    "profile.changed" => self.ipc.call("profile.list", Value::Null, Pending::Profiles),
                     // The active pack was re-installed: same name, new files.
                     "theme.changed" | "icons.changed" if ev.data["reinstalled"] == true => {
                         tracing::info!("{} re-installed; reloading assets", ev.data["pack"]);
@@ -602,6 +612,8 @@ impl Neon {
                 "ipc": self.ipc.connected(),
                 "locked": self.locked(),
                 "shader": self.shader.to_json(self.assets.shader_path()),
+                "board_unread": self.board_unread,
+                "profile": self.profiles.list["active"],
             })),
             "compositor.pointer" | "compositor.click" => {
                 #[derive(Deserialize, Default)]
@@ -685,6 +697,19 @@ impl Neon {
             "keys.state" => Ok(self.keys_state()),
             "remote.state" => Ok(self.remotes_json()),
             "boot.state" => Ok(self.boot_state()),
+            "picker.state" => Ok(self.profiles_json()),
+            "picker.open" => {
+                if self.profiles.all().is_empty() {
+                    Err(RpcError::new(code::NOT_FOUND, "no profiles"))
+                } else {
+                    self.open_picker();
+                    Ok(self.profiles_json())
+                }
+            }
+            "picker.close" => {
+                self.close_picker();
+                Ok(self.profiles_json())
+            }
             "boot.run" => {
                 self.boot_start();
                 Ok(self.boot_state())

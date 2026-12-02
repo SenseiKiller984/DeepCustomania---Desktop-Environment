@@ -16,6 +16,7 @@ pub enum Extra {
     System,
     Displays,
     Remotes,
+    Avatars,
 }
 
 /// An Options item.
@@ -41,6 +42,15 @@ const ITEMS: &[Item] = &[
         prefixes: &["display"],
         exclude: &["display.outputs"],
         extra: Extra::Displays,
+    },
+    Item {
+        id: "avatar",
+        title: "NeonAvatar",
+        glyph: "☺",
+        hint: "Profiles and their avatars",
+        prefixes: &["profiles"],
+        exclude: &[],
+        extra: Extra::Avatars,
     },
     Item {
         id: "remote",
@@ -382,7 +392,7 @@ mod tests {
     fn default_pages() {
         let p = pages(&cfg());
         assert_eq!(p.len(), 4);
-        assert_eq!(p[2].iter().map(|i| i.id).collect::<Vec<_>>(), ["remote", "keys", "sounds", "modes"]);
+        assert_eq!(p[2].iter().map(|i| i.id).collect::<Vec<_>>(), ["avatar", "remote", "keys", "sounds"]);
         assert_eq!(p[0].iter().map(|i| i.id).collect::<Vec<_>>(), ["display", "audio", "theme", "icons"]);
         let custom = json!({"settings_menu": {"pages": [["modes", "nope"], []]}});
         let p = pages(&custom);

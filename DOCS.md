@@ -556,11 +556,11 @@ The channel grid: geometry, motion, previews and corner buttons.
 | `grid.corner_buttons.left.icon` | string | `"neontv-options"` | Icon name resolved through the icon pack. |
 | `grid.corner_buttons.left.call` | string | `"channel.open"` | IPC method invoked on press. |
 | `grid.corner_buttons.left.params` | any | `{"channel":"settings"}` | Parameters for `call`. |
-| **`grid.corner_buttons.right`** | table | | Bottom-right button (default: Storage). |
-| `grid.corner_buttons.right.label` | string | `"Storage"` | Text shown under the button. |
-| `grid.corner_buttons.right.icon` | string | `"neontv-storage"` | Icon name resolved through the icon pack. |
+| **`grid.corner_buttons.right`** | table | | Bottom-right button (default: NeonBoard, the message board; it shows the number of unread notices). |
+| `grid.corner_buttons.right.label` | string | `"NeonBoard"` | Text shown under the button. |
+| `grid.corner_buttons.right.icon` | string | `"neontv-board"` | Icon name resolved through the icon pack. |
 | `grid.corner_buttons.right.call` | string | `"channel.open"` | IPC method invoked on press. |
-| `grid.corner_buttons.right.params` | any | `{"channel":"files"}` | Parameters for `call`. |
+| `grid.corner_buttons.right.params` | any | `{"channel":"board"}` | Parameters for `call`. |
 | **`grid.clock`** | table | | The grid clock. |
 | `grid.clock.enabled` | boolean | `true` | Show the clock between the corner buttons. |
 | `grid.clock.format` | string | `"%H:%M"` | Time format (strftime). |
@@ -947,7 +947,7 @@ Layout of the Options channel pages.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `settings_menu.pages` | array of array of string | *(see `config get --layer defaults`)* | Items on each Options page. Item ids: `display`, `remote`, `keys`, `audio`, `theme`, `icons`, `sounds`, `input`, `gamepad`, `hotkeys`, `cursor`, `store`, `files`, `telemetry`, `modes`, `system`. |
+| `settings_menu.pages` | array of array of string | *(see `config get --layer defaults`)* | Items on each Options page. Item ids: `display`, `avatar`, `remote`, `keys`, `audio`, `theme`, `icons`, `sounds`, `input`, `gamepad`, `hotkeys`, `cursor`, `store`, `files`, `telemetry`, `modes`, `system`. |
 | `settings_menu.wrap_pages` | boolean | `true` | Paging past the last page wraps around. |
 | `settings_menu.show_page_numbers` | boolean | `true` | Show "page 1/3" style numbering. |
 
@@ -1015,6 +1015,26 @@ NeonBoot, the start-up sequence and its health checks.
 | `boot.check_timeout_s` | integer | `10` | Seconds a check may take before it counts as a problem. Range 1–120. |
 | `boot.min_free_gib` | float | `2.0` | Warn when the home directory has less free space than this (GiB). Range 0–1000. |
 | `boot.min_battery` | integer | `15` | Warn when the battery is below this (percent) and discharging. Range 0–100. |
+
+#### `[board]`
+
+NeonBoard, the message board: memos, notices and daily activity.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `board.keep_days` | integer | `365` | Days the board keeps (memos, notices and activity); older ones are dropped. Range 1–36500. |
+| `board.system_notices` | boolean | `true` | Post notices about the system: how start-up went, Homebrew Store installs and removals, configuration errors. |
+| `board.track_activity` | boolean | `true` | Count how long each channel is used each day. |
+| `board.badge` | boolean | `true` | Show the number of unread notices on the corner button that opens the board. |
+
+#### `[profiles]`
+
+NeonAvatar: the people who use this NeonTV (profiles and their avatars live in neontvd's data, not here).
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `profiles.pick_at_start` | boolean | `true` | After start-up, ask who is here when there are several profiles. |
+| `profiles.show_on_grid` | boolean | `true` | Show the active profile's avatar and name on the grid. |
 
 #### `[remote]`
 
@@ -1147,6 +1167,9 @@ Clients can publish their own topics with `events.emit`. Topics in the daemon's 
 | `boot.started` | `logo` — NeonBoot began |
 | `boot.checked` | `ok`, `summary`, `checks: [{id, label, status, detail}]`, `problems` — every check has answered |
 | `boot.done` | as `boot.checked`, plus `duration_ms` — NeonBoot gave way to the grid |
+| `board.changed` | `action` (`posted`, `read`, `deleted`), `id`, `kind`, `day`, `unread` — from neontvd |
+| `profile.changed` | `action` (`created`, `updated`, `deleted`, `selected`), `id`, `active` — from neontvd |
+| `picker.changed` | `open` — "Who's here?" appeared or went away |
 | `display.changed` | `layout`, `screens: [{name, x, y, w, h, primary, mirror, channel}]` — the screens or their arrangement changed |
 | `display.night_light` | `temperature`, `strength` — night light's temperature changed |
 | `telemetry.sample` | as `telemetry.get` (without histories), every sample while `telemetry.enabled` |
@@ -1159,7 +1182,7 @@ A component claims a namespace with `provider.register {"namespace": "grid"}`. C
 
 Reserved namespaces: `neontv`, `config`, `mode`, `events`, `provider`, `pkg`, `process`, `theme`, `icons`, `client`, `ipc`.
 
-`neontv-compositor` provides `grid`, `channel`, `window`, `compositor`, `session`, `telemetry`, `display` and `keys`; `neontv-sound` provides `sound`; and while they run, `neontv-store` provides `store`, `neontv-settings` `settings`, `neontv-files` `files` and the password prompt `polkit` (see [7.5](#75-method-reference)). The default hotkeys and corner buttons call them.
+`neontv-compositor` provides `grid`, `channel`, `window`, `compositor`, `session`, `telemetry`, `display`, `keys`, `remote`, `boot` and `picker`; `neontv-sound` provides `sound`; and while they run, `neontv-store` provides `store`, `neontv-settings` `settings`, `neontv-files` `files`, `neontv-board` `boardview` and the password prompt `polkit`. neontvd itself keeps the board (`board`) and the profiles (`profile`) (see [7.5](#75-method-reference)). The default hotkeys and corner buttons call them.
 
 ### 7.5 Method reference
 
@@ -1266,6 +1289,25 @@ A `Package` is `{id, backend, name, version, description, repo, installed, insta
 | `boot.state` | – | `active`, `stage` (`logo`, `checks`, `leaving`), `elapsed_ms`, `ok`, `summary`, `checks`, `problems`, `last` (the last finished run) |
 | `boot.run` | – | starts NeonBoot again; the state |
 | `boot.continue` | `force` | goes on (as a press; `force` even while checking); the state |
+| `picker.state` | – | `active` (profile id), `count`, `picker` (the highlighted card while "Who's here?" shows), `chip` |
+| `picker.open` / `picker.close` | – | shows or hides "Who's here?"; the state |
+| `board.state` | – | `unread`, `today` (as `board.day`) |
+| `board.day` | `day` (`YYYY-MM-DD`, default today) | `day`, `title`, `today`, `entries: [{id, kind (memo, notice), day, time_ms, title, text, color, app, icon, author, read}]` (newest first), `activity: [{app, label, seconds}]`, `active_s`, `unread` |
+| `board.month` | `month` (`YYYY-MM`) or `day` | `month`, `title`, `first_weekday` (0 = Sunday), `days_in_month`, `today`, `days: [{day, memos, notices, unread, active_s}]` (days with something on them) |
+| `board.post` | `text`, `color`, `day`, `author` (a profile id), `title` | a memo; the entry |
+| `board.notify` | `title`, `text`, `app`, `icon`, `day` | a notice (unread); the entry |
+| `board.read` | `id`, `ids`, `day` (default today) or `all` | marks notices read; `marked`, `unread` |
+| `board.delete` | `id` | removes a memo or notice; the entry |
+| `board.track` | `app`, `label`, `seconds` (at most 3600) | counts use of `app` today (the compositor reports channels) |
+| `profile.list` | – | `active`, `profiles: [{id, name, avatar, color, created_ms}]` |
+| `profile.create` | `name` (unique, at most 24 characters), `avatar` (parts; default a random one), `color` | the profile (the first becomes active; at most 12) |
+| `profile.update` | `id`, and `name`, `avatar`, `color` | the profile |
+| `profile.delete` | `id` | the profile (another becomes active) |
+| `profile.select` | `id` | makes them the one here |
+| `profile.random` | `seed` | a random avatar (the same seed, the same avatar) |
+| `boardview.state` | – | the board app: `month`, `day`, `loaded`, `memos`, `notices`, `usage`, `marked_days`, `author` |
+| `boardview.select` / `boardview.flip` | `day` / `delta` (months) | shows a day / another month; the state |
+| `boardview.post` / `boardview.remove` | `text`, `paper` (0–5) / `id` | as the app's buttons (memos are by the active profile); the state |
 | `remote.state` | – | `enabled`, `calibrating`, `remotes: [{player, virtual, battery, address, ir_visible, gyro, held, accel, devices}]` |
 | `remote.inject` | `player` (default 1), `events: [{type: "button", button, pressed} \| {type: "ir", dots: [[x, y]…]} \| {type: "accel", x, y, z} \| {type: "gyro", x, y, z}]` (camera pixels 1024×768; each `ir`/`accel`/`gyro` event ends a report; `at_ms` offsets its time) | the state |
 | `remote.calibrate` | `corner`: `start` (targets on screen), `top_left`, `bottom_right` (record where the remote points for the target at 10 % / 90 %), `cancel`, `reset` | what was recorded; with both, the saved `calibration` |
@@ -1312,6 +1354,7 @@ The synthetic input methods exist for automation and tests (the headless backend
 | `settings.page` | `page` | shows an item page (0-based) |
 | `settings.set` | `path`, `value` | sets a key of the open item, applied live and saved (`NOT_FOUND` for keys not on it) |
 | `settings.screen` | `output`, and `key` + `value` (`layout`, `primary`, `mode`, `transform`, `scale`, `enabled`, `channel`) or `x` + `y` (move, snapping to the other screens' edges) | as the Display item's screen panel; the state includes `screens` and `screen` |
+| `settings.avatar` | `action`: `new` (`name` optional: "Player N"), `edit` (`id`), `part` (`part`), `set` (`value`, `part` optional), `random`, `name` (`name`), `color` (`value`: an accent index), `activate`, `delete` | as the NeonAvatar studio's buttons, on the profile being edited; the state includes `profiles` and `studio` |
 | `settings.remote` | `action`: `search`, `stop`, `pair`, `forget` (with `address`), `calibrate` | as the NeonRemote item's buttons; the state includes `bluetooth` (`adapter`, `discovering`, `remotes`, `error`, `busy`) and `remote_cards` |
 
 **Storage** (provided by `neontv-files` while it runs, see [14](#14-storage-channel))
@@ -1572,7 +1615,7 @@ files = "music/files.ogg"
 
 **Frames.** With `theme.frame.style = "theme"` and a `frame.image`, tiles use the image as a nine-slice (`slice` insets in source pixels; corners keep their size, edges and centre stretch); `hover_image` is cross-faded in on hover. Without an image, or with `style = "plain"`, frames are drawn from `theme.frame.width` and `radius` in `tile_frame` (hover: `accent`); `style = "none"` draws none. The hover glow uses `frame.glow` with `theme.frame.glow_radius` and `glow_intensity`.
 
-**Buttons.** `[buttons]` images (`options`, `storage`, `page_prev`, `page_next`, `back`) replace the drawn corner buttons, page arrows and back button; they are fitted into the button's area and grow slightly on hover.
+**Buttons.** `[buttons]` images (`options` for the left corner button, `board` for the right one, `page_prev`, `page_next`, `back`) replace the drawn corner buttons, page arrows and back button; they are fitted into the button's area and grow slightly on hover.
 
 <a id="shader-backgrounds"></a>**Shaders.** A shader background is a GLSL ES 1.00 fragment shader with an ordinary `void main()` that sets `gl_FragColor`; the compositor's GLES renderer runs it under the shell on every frame while it animates. NeonTV declares the inputs, so a shader declares nothing (declarations of these names are ignored, and a `#version` line is dropped):
 
@@ -1646,6 +1689,7 @@ The built-in `neon-default` pack provides every shell glyph and inherits `hicolo
 | Sounds | plays each cue to try it |
 | NeonRemote | remotes BlueZ knows about: *Search* (powers the adapter and discovers for 40 s; press SYNC or 1 and 2 on the remote), *Pair* (pairs, trusts so it reconnects by itself, connects), *Forget*; each connected one with its player number and battery; *Calibrate pointer*; and the `remote.*` keys |
 | NeonKeys | the on-screen keyboard's keys |
+| NeonAvatar | the profiles as cards (*New profile* adds one); the studio for the one picked: a large preview, its name and favourite colour, the parts — face, skin, hair, hair colour, eyes, eye colour, brows, nose, mouth, glasses, beard, blush, shirt, background — each a row of choices or swatches, applied and saved at once; *Surprise me*, *Use this profile*, *Delete profile*; and `profiles.*` |
 | Modes | the six modes as cards; picking one switches live and saves `general.mode` |
 | System | the session, versions, backends and paths; save everything, reload the files, or leave the session |
 
@@ -1662,6 +1706,24 @@ Rows come from `config.keys`, so every documented key is editable, with its desc
 * **Trash**: lists what was deleted and from where, restores items to their original place, and empties it.
 
 The `files` namespace drives it ([7.5](#75-method-reference)).
+
+## 14b. NeonBoard and NeonAvatar
+
+### NeonBoard (message board)
+
+NeonBoard is the household's message board, opened with the bottom-right corner button (its badge counts unread notices; `board.badge`), the `board` channel or `neontv-board --day YYYY-MM-DD`. It is a built-in channel without a tile of its own: while it runs it takes the first free slot. A month calendar on the left marks days with memos (accent), notices (red while unread) and activity (green); *Today* and the arrows move around. For the chosen day:
+
+* **Memos** — write one, pick its paper colour and post it; it is signed by whoever is here (the active NeonAvatar profile, with their avatar). Any memo or notice can be removed.
+* **Notices** — what the system and applications posted. neontvd posts how start-up went (NeonBoot's verdict and any problems), Homebrew Store installs, removals and updates (and failures), and configuration errors (`board.system_notices`); scripts and applications post with `board.notify`. Notices count as read once they have been on screen for a moment, or with *Mark all read*.
+* **Activity** — how long each channel was used that day, as bars with the total. The compositor counts the channel open full screen every 30 s, but not while the session is locked, dimmed or blanked, nor during NeonBoot (`board.track_activity`).
+
+The board lives in neontvd (`$XDG_DATA_HOME/neontv/board.json`); days older than `board.keep_days` are dropped. The `board.*` methods read and write it; the app provides `boardview.*`.
+
+### NeonAvatar (profiles)
+
+Each person who uses this NeonTV can have a profile: a name, a favourite colour and an avatar made of parts (face shape, skin tone, hair style and colour, eyes and their colour, brows, nose, mouth, glasses, beard, blush, shirt and background colours), drawn as SVG so it looks the same everywhere. They are made and edited in the Options channel's NeonAvatar studio ([13](#13-options-channel)) and kept by neontvd (`$XDG_DATA_HOME/neontv/profiles.json`; `profile.*`).
+
+The profile that is here now shows at the top left of the grid (`profiles.show_on_grid`); select it to change who is here. With several profiles, NeonTV asks **Who's here?** after start-up (`profiles.pick_at_start`): Left and Right (or the pad, a remote, the pointer) choose, Enter or A picks, Escape or B keeps the current one. Memos on NeonBoard are signed by the profile here.
 
 ## 15. Session, login and packaging
 

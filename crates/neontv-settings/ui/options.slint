@@ -63,6 +63,22 @@ export struct Choice {
     current: bool,
 }
 
+export struct ProfileCard {
+    id: string,
+    name: string,
+    avatar: image,
+    active: bool,
+    editing: bool,
+}
+
+export struct PartChoice {
+    label: string,
+    value: int,
+    current: bool,
+    swatch: color,
+    is-color: bool,
+}
+
 export struct RemoteCard {
     address: string,
     title: string,
@@ -214,6 +230,15 @@ export component OptionsWindow inherits Window {
     in property <[Choice]> screen-rotations;
     in property <[Choice]> screen-scales;
     in property <[RemoteCard]> remote-cards;
+    in property <[ProfileCard]> profile-cards;
+    in property <string> studio-id;
+    in property <string> studio-name;
+    in property <image> studio-avatar;
+    in property <bool> studio-active;
+    in property <[Choice]> studio-parts;
+    in property <[PartChoice]> studio-choices;
+    in property <[color]> studio-colors;
+    in property <int> studio-color;
     in property <bool> remote-searching;
     in property <string> remote-note;
 
@@ -238,6 +263,15 @@ export component OptionsWindow inherits Window {
     callback remote-pair(string);
     callback remote-forget(string);
     callback remote-calibrate();
+    callback avatar-edit(string);
+    callback avatar-new();
+    callback avatar-part(string);
+    callback avatar-set(int);
+    callback avatar-random();
+    callback avatar-name(string);
+    callback avatar-color(int);
+    callback avatar-activate();
+    callback avatar-delete();
 
     property <length> pad: 40px;
 
@@ -578,6 +612,113 @@ export component OptionsWindow inherits Window {
                         text: root.screen-channel;
                         placeholder: "empty: clock";
                         accepted(t) => { root.screen-set(root.screen-name, "channel", t); }
+                    }
+                }
+            }
+
+            // NeonAvatar: profiles, and the studio for the one being edited.
+            if root.extra == "avatars": Flickable {
+                height: 132px;
+                content-width: cards.preferred-width;
+                cards := HorizontalLayout {
+                    spacing: 12px;
+                    alignment: start;
+                    for p in root.profile-cards: Rectangle {
+                        width: 118px;
+                        height: 128px;
+                        border-radius: 16px;
+                        background: p.editing ? Palette.accent.with-alpha(14%) : Palette.surface;
+                        border-width: p.editing || cardt.has-hover ? 2px : 1px;
+                        border-color: p.editing || cardt.has-hover ? Palette.accent : Palette.frame;
+                        Image { x: (parent.width - 72px) / 2; y: 10px; width: 72px; height: 72px; source: p.avatar; }
+                        Text { x: 6px; y: 88px; width: parent.width - 12px; text: p.name; color: Palette.text; font-size: 14px; font-weight: 700; horizontal-alignment: center; overflow: elide; }
+                        if p.active: Text { x: 6px; y: 106px; width: parent.width - 12px; text: "here now"; color: Palette.accent-alt; font-size: 11px; horizontal-alignment: center; }
+                        cardt := TouchArea { mouse-cursor: pointer; clicked => { root.avatar-edit(p.id); } }
+                    }
+                    Rectangle {
+                        width: 118px;
+                        height: 128px;
+                        border-radius: 16px;
+                        background: nt.has-hover ? Palette.surface-alt : transparent;
+                        border-width: 1.5px;
+                        border-color: nt.has-hover ? Palette.accent : Palette.frame;
+                        Text { y: 30px; width: parent.width; text: "+"; color: Palette.accent; font-size: 36px; horizontal-alignment: center; }
+                        Text { y: 88px; width: parent.width; text: "New profile"; color: Palette.text-dim; font-size: 13px; horizontal-alignment: center; }
+                        nt := TouchArea { mouse-cursor: pointer; clicked => { root.avatar-new(); } }
+                    }
+                }
+            }
+            if root.extra == "avatars" && root.studio-id != "": HorizontalLayout {
+                spacing: 24px;
+                alignment: start;
+                VerticalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    Rectangle {
+                        width: 220px;
+                        height: 220px;
+                        border-radius: 110px;
+                        background: Palette.surface;
+                        Image { width: parent.width; height: parent.height; source: root.studio-avatar; }
+                    }
+                    NeonButton { text: "Surprise me"; clicked => { root.avatar-random(); } }
+                    NeonButton {
+                        text: root.studio-active ? "Here now" : "Use this profile";
+                        primary: !root.studio-active;
+                        enabled: !root.studio-active;
+                        clicked => { root.avatar-activate(); }
+                    }
+                    NeonButton { text: "Delete profile"; danger: true; clicked => { root.avatar-delete(); } }
+                }
+                VerticalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        height: 36px;
+                        alignment: start;
+                        Text { text: "Name"; color: Palette.text-dim; font-size: 13px; vertical-alignment: center; }
+                        name-field := Field {
+                            width: 260px;
+                            text: root.studio-name;
+                            placeholder: "Their name";
+                            accepted(t) => { root.avatar-name(t); }
+                        }
+                        NeonButton { text: "Rename"; clicked => { root.avatar-name(name-field.text); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        height: 30px;
+                        alignment: start;
+                        Text { text: "Favourite colour"; color: Palette.text-dim; font-size: 13px; vertical-alignment: center; }
+                        for c[i] in root.studio-colors: Swatch { width: 26px; height: 26px; fill: c; selected: i == root.studio-color; clicked => { root.avatar-color(i); } }
+                    }
+                    Flickable {
+                        height: 40px;
+                        content-width: partrow.preferred-width;
+                        partrow := HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            for part in root.studio-parts: Chip { text: part.label; active: part.current; clicked => { root.avatar-part(part.value); } }
+                        }
+                    }
+                    Flickable {
+                        height: 96px;
+                        content-width: choicerow.preferred-width;
+                        choicerow := HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            for c in root.studio-choices: Rectangle {
+                                width: c.is-color ? 44px : max(70px, ct.preferred-width + 24px);
+                                height: 44px;
+                                border-radius: c.is-color ? 22px : 12px;
+                                background: c.is-color ? c.swatch : (c.current ? Palette.accent.with-alpha(22%) : Palette.surface);
+                                border-width: c.current ? 3px : 1px;
+                                border-color: c.current ? Palette.accent : Palette.frame;
+                                ct := Text { text: c.is-color ? "" : c.label; color: Palette.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                                TouchArea { mouse-cursor: pointer; clicked => { root.avatar-set(c.value); } }
+                            }
+                        }
                     }
                 }
             }

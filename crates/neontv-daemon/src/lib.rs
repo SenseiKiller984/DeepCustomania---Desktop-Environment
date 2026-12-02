@@ -5,9 +5,11 @@
 //!   to component providers (compositor, shell, …),
 //! * runs package jobs for the Homebrew Store.
 
+pub mod board;
 mod hub;
 mod jobs;
 pub mod logging;
+pub mod profiles;
 mod server;
 mod watch;
 

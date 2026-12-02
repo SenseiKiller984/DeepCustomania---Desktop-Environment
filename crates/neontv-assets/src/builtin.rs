@@ -16,8 +16,16 @@ pub const FILES: &[(&str, &[u8])] = &[
         include_bytes!("../builtin/icons/neon-default/scalable/neontv/neontv-app.svg"),
     ),
     (
+        "icons/neon-default/scalable/neontv/neontv-avatar.svg",
+        include_bytes!("../builtin/icons/neon-default/scalable/neontv/neontv-avatar.svg"),
+    ),
+    (
         "icons/neon-default/scalable/neontv/neontv-back.svg",
         include_bytes!("../builtin/icons/neon-default/scalable/neontv/neontv-back.svg"),
+    ),
+    (
+        "icons/neon-default/scalable/neontv/neontv-board.svg",
+        include_bytes!("../builtin/icons/neon-default/scalable/neontv/neontv-board.svg"),
     ),
     (
         "icons/neon-default/scalable/neontv/neontv-drive.svg",

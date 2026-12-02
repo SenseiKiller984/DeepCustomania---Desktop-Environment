@@ -149,6 +149,10 @@ pub struct Neon {
     pub remotes: crate::remote::Remotes,
     /// NeonBoot: the start-up sequence.
     pub boot: crate::boot::Boot,
+    /// NeonBoard's unread notices (the corner button's badge).
+    pub board_unread: usize,
+    /// NeonAvatar: profiles, the grid's avatar chip and the picker.
+    pub profiles: crate::profiles::Profiles,
     /// A pointer press on the shell, waiting for its release or a hold.
     pub press: Option<crate::input::Press>,
     pub press_id: u64,
@@ -275,6 +279,8 @@ impl Neon {
             keys,
             remotes: crate::remote::Remotes::default(),
             boot: crate::boot::Boot::default(),
+            board_unread: 0,
+            profiles: crate::profiles::Profiles::default(),
             press: None,
             press_id: 0,
             ipc,
@@ -873,6 +879,17 @@ impl Neon {
 
     /// Open a channel: focus it, starting its program first if needed.
     pub fn open_channel(&mut self, id: &str) -> Result<(), String> {
+        // A built-in channel (NeonBoard, or a default one left out of the
+        // user's list) opens with a tile of its own while it runs.
+        if self.grid.channels.get(id).is_none()
+            && let Some(spec) = neontv_config::schema::builtin_channels()
+                .into_iter()
+                .chain(neontv_config::Config::default().channels.pinned)
+                .find(|s| s.id == id)
+            && !self.grid.channels.add_transient(&spec)
+        {
+            return Err(format!("no free slot for channel {id:?}"));
+        }
         let ch = self.grid.channels.get(id).ok_or_else(|| format!("no channel {id:?}"))?.clone();
         if ch.windows.is_empty()
             && !ch.exec.is_empty()

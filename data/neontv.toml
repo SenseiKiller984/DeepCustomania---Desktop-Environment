@@ -245,18 +245,19 @@ call = "channel.open"
 [grid.corner_buttons.left.params]
 channel = "settings"
 
-# Bottom-right button (default: Storage).
+# Bottom-right button (default: NeonBoard, the message board; it shows the number of unread
+# notices).
 [grid.corner_buttons.right]
 # Text shown under the button.
-label = "Storage"
+label = "NeonBoard"
 # Icon name resolved through the icon pack.
-icon = "neontv-storage"
+icon = "neontv-board"
 # IPC method invoked on press.
 call = "channel.open"
 # Parameters for `call`.
 
 [grid.corner_buttons.right.params]
-channel = "files"
+channel = "board"
 
 # The grid clock.
 [grid.clock]
@@ -1343,9 +1344,9 @@ cursor_blink = true
 
 # Layout of the Options channel pages.
 [settings_menu]
-# Items on each Options page. Item ids: `display`, `remote`, `keys`, `audio`, `theme`, `icons`,
-# `sounds`, `input`, `gamepad`, `hotkeys`, `cursor`, `store`, `files`, `telemetry`, `modes`,
-# `system`.
+# Items on each Options page. Item ids: `display`, `avatar`, `remote`, `keys`, `audio`, `theme`,
+# `icons`, `sounds`, `input`, `gamepad`, `hotkeys`, `cursor`, `store`, `files`, `telemetry`,
+# `modes`, `system`.
 pages = [
     [
     "display",
@@ -1360,10 +1361,10 @@ pages = [
     "cursor",
 ],
     [
+    "avatar",
     "remote",
     "keys",
     "sounds",
-    "modes",
 ],
     [
     "store",
@@ -1480,6 +1481,26 @@ check_timeout_s = 10
 min_free_gib = 2.0
 # Warn when the battery is below this (percent) and discharging.
 min_battery = 15
+
+# NeonBoard, the message board: memos, notices and daily activity.
+[board]
+# Days the board keeps (memos, notices and activity); older ones are dropped.
+keep_days = 365
+# Post notices about the system: how start-up went, Homebrew Store installs and removals,
+# configuration errors.
+system_notices = true
+# Count how long each channel is used each day.
+track_activity = true
+# Show the number of unread notices on the corner button that opens the board.
+badge = true
+
+# NeonAvatar: the people who use this NeonTV (profiles and their avatars live in neontvd's data,
+# not here).
+[profiles]
+# After start-up, ask who is here when there are several profiles.
+pick_at_start = true
+# Show the active profile's avatar and name on the grid.
+show_on_grid = true
 
 # NeonRemote: IR-pointer remotes paired over Bluetooth (the kernel's hid-wiimote driver).
 [remote]

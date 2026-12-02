@@ -3,6 +3,7 @@
 
 pub mod autostart;
 pub mod backend;
+pub mod board;
 pub mod boot;
 pub mod console;
 pub mod displays;
@@ -13,6 +14,7 @@ pub mod input;
 pub mod ipc;
 pub mod keys;
 pub mod outputs;
+pub mod profiles;
 pub mod protocols;
 pub mod remote;
 pub mod render;
@@ -172,9 +174,12 @@ pub fn run(args: Args) -> anyhow::Result<()> {
     displays::start(&handle)?;
     remote::start(&handle)?;
     boot::start(&handle)?;
+    board::start(&handle)?;
     let headless = matches!(neon.backend, backend::Backend::Headless(_));
     if neon.cfg.boot.enabled && !args.no_boot && (args.boot || !headless) {
         neon.boot_start();
+    } else {
+        neon.maybe_ask_who();
     }
     neon.start_xwayland();
     for cmd in &args.exec {

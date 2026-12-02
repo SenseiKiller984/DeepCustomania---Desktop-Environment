@@ -1,0 +1,310 @@
+import { Palette, NeonButton, Chip, Field, Swatch, Bar } from "../../neontv-ui/ui/neon.slint";
+// NeonBoard: a month calendar on the left; the chosen day's memos, notices
+// and how long each channel was used on the right.
+export { Palette }
+
+export struct DayCell {
+    day: string,
+    label: string,
+    in-month: bool,
+    today: bool,
+    selected: bool,
+    memos: int,
+    notices: int,
+    unread: int,
+    active: bool,
+}
+
+export struct Note {
+    id: int,
+    title: string,
+    text: string,
+    time: string,
+    paper: color,
+    unread: bool,
+    author: string,
+    avatar: image,
+    has-avatar: bool,
+}
+
+export struct Usage {
+    label: string,
+    time: string,
+    fraction: float,
+}
+
+component DayView inherits Rectangle {
+    in property <DayCell> cell;
+    callback pick();
+    border-radius: 12px;
+    background: cell.selected ? Palette.accent.with-alpha(22%) : (t.has-hover ? Palette.surface-alt : (cell.in-month ? Palette.surface : transparent));
+    border-width: cell.today ? 2px : 0px;
+    border-color: Palette.accent-alt;
+    t := TouchArea { mouse-cursor: pointer; clicked => { root.pick(); } }
+    Text {
+        x: 10px;
+        y: 6px;
+        text: cell.label;
+        color: cell.in-month ? Palette.text : Palette.text-dim.with-alpha(45%);
+        font-size: 15px;
+        font-weight: cell.today ? 800 : 500;
+    }
+    HorizontalLayout {
+        x: 10px;
+        y: parent.height - 16px;
+        height: 8px;
+        spacing: 4px;
+        alignment: start;
+        if cell.memos > 0: Rectangle { width: 8px; border-radius: 4px; background: Palette.accent; }
+        if cell.notices > 0: Rectangle { width: 8px; border-radius: 4px; background: cell.unread > 0 ? Palette.urgent : Palette.accent-alt; }
+        if cell.active: Rectangle { width: 8px; border-radius: 4px; background: Palette.success.with-alpha(70%); }
+    }
+}
+
+component MemoCard inherits Rectangle {
+    in property <Note> note;
+    callback remove();
+    min-height: 74px;
+    border-radius: 14px;
+    background: note.paper.with-alpha(16%);
+    border-width: 1px;
+    border-color: note.paper.with-alpha(60%);
+    Rectangle { x: 0; width: 6px; border-radius: 3px; background: note.paper; }
+    VerticalLayout {
+        padding-left: 20px;
+        padding-right: 52px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            if note.has-avatar: Image { width: 22px; height: 22px; source: note.avatar; }
+            Text { text: note.author != "" ? note.author + " · " + note.time : note.time; color: Palette.text-dim; font-size: 12px; vertical-alignment: center; }
+        }
+        Text { text: note.text; color: Palette.text; font-size: 16px; wrap: word-wrap; }
+    }
+    Rectangle {
+        x: parent.width - 40px;
+        y: 10px;
+        width: 28px;
+        height: 28px;
+        border-radius: 14px;
+        background: x-touch.has-hover ? Palette.urgent.with-alpha(30%) : transparent;
+        Text { text: "✕"; color: x-touch.has-hover ? Palette.urgent : Palette.text-dim; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
+        x-touch := TouchArea { mouse-cursor: pointer; clicked => { root.remove(); } }
+    }
+}
+
+export component BoardWindow inherits Window {
+    title: "NeonBoard";
+    background: Palette.background;
+    preferred-width: 1280px;
+    preferred-height: 720px;
+    default-font-family: Palette.font;
+
+    in property <bool> connected: true;
+    in property <string> status;
+    in property <string> month-title;
+    in property <[DayCell]> cells;
+    in property <string> day-title;
+    in property <bool> day-is-today;
+    in property <[Note]> memos;
+    in property <[Note]> notices;
+    in property <[Usage]> usage;
+    in property <string> total;
+    in property <int> unread;
+    in property <[color]> papers;
+    in-out property <int> paper: 0;
+    in-out property <string> draft;
+    in property <string> author;
+    in property <image> author-avatar;
+    in property <bool> has-author-avatar;
+
+    callback flip(int);
+    callback today();
+    callback pick(string);
+    callback post(string, int);
+    callback remove(int);
+    callback read-all();
+
+    property <length> pad: 28px;
+
+    // ── heading (clear of the compositor's back button) ──
+    HorizontalLayout {
+        x: 104px;
+        y: 18px;
+        width: parent.width - 104px - pad;
+        height: 48px;
+        spacing: 14px;
+        Text { text: "NeonBoard"; color: Palette.accent; font-size: 28px; font-weight: 800; font-family: Palette.title-font; vertical-alignment: center; }
+        if root.unread > 0: Rectangle {
+            width: unread-text.preferred-width + 20px;
+            height: 26px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 13px;
+            background: Palette.urgent;
+            unread-text := Text { text: root.unread + " new"; color: Palette.text; font-size: 13px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if root.unread > 0: NeonButton { text: "Mark all read"; height: 34px; y: 7px; clicked => { root.read-all(); } }
+        NeonButton { text: "Today"; height: 34px; y: 7px; primary: !root.day-is-today; clicked => { root.today(); } }
+    }
+
+    // ── calendar ──
+    property <length> cal-w: min(560px, root.width * 0.45);
+    property <length> cell-w: (cal-w - 6 * 6px) / 7;
+    property <length> cell-h: min(cell-w * 0.82, (root.height - 210px) / 6);
+    Rectangle {
+        x: pad;
+        y: 84px;
+        width: cal-w;
+        height: 48px + 24px + 6 * (cell-h + 6px);
+        HorizontalLayout {
+            y: 0;
+            height: 40px;
+            spacing: 10px;
+            NeonButton { text: "◀"; width: 44px; clicked => { root.flip(-1); } }
+            Text { horizontal-stretch: 1; text: root.month-title; color: Palette.text; font-size: 20px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+            NeonButton { text: "▶"; width: 44px; clicked => { root.flip(1); } }
+        }
+        for name[i] in ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]: Text {
+            x: i * (cell-w + 6px);
+            y: 52px;
+            width: cell-w;
+            text: name;
+            color: Palette.text-dim;
+            font-size: 12px;
+            horizontal-alignment: center;
+        }
+        for c[i] in root.cells: DayView {
+            x: mod(i, 7) * (cell-w + 6px);
+            y: 74px + floor(i / 7) * (cell-h + 6px);
+            width: cell-w;
+            height: cell-h;
+            cell: c;
+            pick => { root.pick(c.day); }
+        }
+    }
+
+    // ── the day ──
+    Flickable {
+        x: pad + cal-w + 28px;
+        y: 84px;
+        width: parent.width - self.x - pad;
+        height: parent.height - self.y - 44px;
+        content-height: day.preferred-height + 20px;
+        day := VerticalLayout {
+            width: parent.width;
+            spacing: 12px;
+            alignment: start;
+            Text { text: root.day-title; color: Palette.text; font-size: 22px; font-weight: 800; }
+
+            // Memos.
+            Text { text: "Memos"; color: Palette.accent; font-size: 15px; font-weight: 700; }
+            Rectangle {
+                height: 112px;
+                border-radius: 14px;
+                background: Palette.surface;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        memo-field := Field {
+                            horizontal-stretch: 1;
+                            text <=> root.draft;
+                            placeholder: "Write a memo…";
+                            accepted(t) => { root.post(t, root.paper); }
+                        }
+                        NeonButton { text: "Post"; primary: true; enabled: root.draft != ""; clicked => { root.post(root.draft, root.paper); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        if root.has-author-avatar: Image { width: 26px; height: 26px; source: root.author-avatar; }
+                        if root.author != "": Text { text: "as " + root.author; color: Palette.text-dim; font-size: 12px; vertical-alignment: center; }
+                        Rectangle { width: 10px; }
+                        for p[i] in root.papers: Swatch {
+                            width: 26px;
+                            height: 26px;
+                            fill: p;
+                            selected: i == root.paper;
+                            clicked => { root.paper = i; }
+                        }
+                    }
+                }
+            }
+            for m in root.memos: MemoCard { note: m; remove => { root.remove(m.id); } }
+            if root.memos.length == 0: Text { text: "No memos on this day."; color: Palette.text-dim; font-size: 13px; }
+
+            // Notices.
+            Text { text: "Notices"; color: Palette.accent; font-size: 15px; font-weight: 700; }
+            for n in root.notices: Rectangle {
+                min-height: 60px;
+                border-radius: 12px;
+                background: n.unread ? Palette.accent-alt.with-alpha(14%) : Palette.surface;
+                border-width: n.unread ? 1.5px : 0px;
+                border-color: Palette.accent-alt;
+                VerticalLayout {
+                    padding-left: 16px;
+                    padding-right: 52px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 3px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: n.title; color: Palette.text; font-size: 14px; font-weight: 700; }
+                        Text { text: n.time; color: Palette.text-dim; font-size: 12px; vertical-alignment: center; }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    Text { text: n.text; color: Palette.text-dim; font-size: 13px; wrap: word-wrap; }
+                }
+                Rectangle {
+                    x: parent.width - 40px;
+                    y: 8px;
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 14px;
+                    background: nx.has-hover ? Palette.urgent.with-alpha(30%) : transparent;
+                    Text { text: "✕"; color: nx.has-hover ? Palette.urgent : Palette.text-dim; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                    nx := TouchArea { mouse-cursor: pointer; clicked => { root.remove(n.id); } }
+                }
+            }
+            if root.notices.length == 0: Text { text: "Nothing from the system on this day."; color: Palette.text-dim; font-size: 13px; }
+
+            // Activity.
+            HorizontalLayout {
+                spacing: 10px;
+                Text { text: "Activity"; color: Palette.accent; font-size: 15px; font-weight: 700; }
+                Text { text: root.total; color: Palette.text-dim; font-size: 13px; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            for u in root.usage: HorizontalLayout {
+                height: 30px;
+                spacing: 12px;
+                Text { width: 180px; text: u.label; color: Palette.text; font-size: 14px; vertical-alignment: center; overflow: elide; }
+                Bar { horizontal-stretch: 1; height: 10px; y: 10px; value: u.fraction; }
+                Text { width: 90px; text: u.time; color: Palette.text-dim; font-size: 13px; horizontal-alignment: right; vertical-alignment: center; }
+            }
+            if root.usage.length == 0: Text { text: "No channels used on this day."; color: Palette.text-dim; font-size: 13px; }
+        }
+    }
+
+    // ── status line ──
+    Rectangle {
+        y: parent.height - self.height;
+        height: 34px;
+        background: Palette.surface;
+        Text {
+            x: pad;
+            height: parent.height;
+            width: parent.width - 2 * pad;
+            vertical-alignment: center;
+            text: !root.connected ? "Not connected to neontvd — retrying…" : root.status;
+            color: !root.connected ? Palette.warning : Palette.text-dim;
+            font-size: 12px;
+            overflow: elide;
+        }
+    }
+}

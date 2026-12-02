@@ -15,7 +15,7 @@ pub mod screens;
 mod ui {
     slint::slint! {
         #[edition = "1.19"]
-        export { OptionsWindow, ItemTile, Row, PackCard, ModeCard, Pair, Palette, ScreenBox, Choice, RemoteCard } from "../ui/options.slint";
+        export { OptionsWindow, ItemTile, Row, PackCard, ModeCard, Pair, Palette, ScreenBox, Choice, RemoteCard, ProfileCard, PartChoice } from "../ui/options.slint";
     }
 }
 
@@ -59,6 +59,9 @@ enum Pending {
     Modes,
     Displays,
     Remotes,
+    Profiles,
+    /// A profile was made: edit it.
+    ProfileMade,
     Info(&'static str),
     Set(String),
     Ignore(String),
@@ -92,6 +95,10 @@ pub struct Options {
     bt_error: Option<String>,
     bt_busy: Option<String>,
     remotes: Value,
+    /// NeonAvatar: `profile.list`, the profile in the studio and its part.
+    profiles: Value,
+    studio_id: Option<String>,
+    studio_part: String,
 }
 
 impl std::fmt::Debug for Options {
@@ -133,6 +140,9 @@ pub fn main_with_args(args: Args) -> anyhow::Result<()> {
         bt_error: None,
         bt_busy: None,
         remotes: Value::Null,
+        profiles: Value::Null,
+        studio_id: None,
+        studio_part: "face".into(),
     });
     wire(&ui);
     with_app::<Options, _>(Options::refresh);
@@ -177,6 +187,23 @@ fn wire(ui: &OptionsWindow) {
     ui.on_remote_pair(|a| go(|o| o.remote_action("pair", &a)));
     ui.on_remote_forget(|a| go(|o| o.remote_action("forget", &a)));
     ui.on_remote_calibrate(|| go(|o| o.remote_action("calibrate", "")));
+    let av = |action: &'static str, params: Value| {
+        go(move |o| {
+            if let Err(e) = o.avatar_action(action, &params) {
+                o.status = e;
+            }
+            o.refresh();
+        })
+    };
+    ui.on_avatar_edit(move |id| av("edit", json!({"id": id.as_str()})));
+    ui.on_avatar_new(move || av("new", Value::Null));
+    ui.on_avatar_part(move |p| av("part", json!({"part": p.as_str()})));
+    ui.on_avatar_set(move |v| av("set", json!({"value": v})));
+    ui.on_avatar_random(move || av("random", Value::Null));
+    ui.on_avatar_name(move |n| av("name", json!({"name": n.as_str()})));
+    ui.on_avatar_color(move |i| av("color", json!({"value": i})));
+    ui.on_avatar_activate(move || av("activate", Value::Null));
+    ui.on_avatar_delete(move || av("delete", Value::Null));
 }
 
 fn pairs(list: &[(String, String)]) -> ModelRc<ui::Pair> {
@@ -206,6 +233,7 @@ impl App for Options {
                         "display.changed",
                         "remote.connected",
                         "remote.disconnected",
+                        "profile.changed",
                     ],
                     Pending::Ignore,
                 );
@@ -236,6 +264,9 @@ impl App for Options {
                 }
                 "theme.changed" | "icons.changed" => self.load_extra(),
                 "display.changed" if self.item.is_some_and(|i| i.extra == Extra::Displays) => self.load_extra(),
+                "profile.changed" if self.item.is_some_and(|i| i.extra == Extra::Avatars) => {
+                    let _ = self.calls.call("profile.list", Value::Null, Pending::Profiles);
+                }
                 "remote.connected" | "remote.disconnected" if self.item.is_some_and(|i| i.extra == Extra::Remotes) => {
                     let _ = self.calls.call("remote.state", Value::Null, Pending::Remotes);
                 }
@@ -283,6 +314,12 @@ impl Options {
             Pending::Modes => self.modes = v.as_array().cloned().unwrap_or_default(),
             Pending::Displays => self.displays = v,
             Pending::Remotes => self.remotes = v,
+            Pending::Profiles => self.profiles = v,
+            Pending::ProfileMade => {
+                self.studio_id = v["id"].as_str().map(str::to_owned);
+                self.status = format!("Made {}: dress them up below", v["name"].as_str().unwrap_or("a profile"));
+                let _ = self.calls.call("profile.list", Value::Null, Pending::Profiles);
+            }
             Pending::Info(what) => {
                 self.info.insert(what, v);
             }
@@ -330,6 +367,9 @@ impl Options {
             }
             Extra::Displays => {
                 let _ = self.calls.call("display.list", Value::Null, Pending::Displays);
+            }
+            Extra::Avatars => {
+                let _ = self.calls.call("profile.list", Value::Null, Pending::Profiles);
             }
             Extra::Remotes => {
                 let _ = self.calls.call("remote.state", Value::Null, Pending::Remotes);
@@ -740,6 +780,7 @@ impl Options {
             Extra::System => "system",
             Extra::Displays => "displays",
             Extra::Remotes => "remotes",
+            Extra::Avatars => "avatars",
         };
         ui.set_extra(extra.into());
         ui.set_packs(model(self.pack_cards()));
@@ -782,6 +823,9 @@ impl Options {
         if item.extra == Extra::Displays {
             self.screens_to_ui(&ui);
         }
+        if item.extra == Extra::Avatars {
+            self.studio_to_ui(&ui);
+        }
         if item.extra == Extra::Remotes {
             ui.set_remote_cards(model(self.remote_cards()));
             ui.set_remote_searching(self.bt_snap.discovering);
@@ -810,6 +854,8 @@ impl Options {
                 "busy": self.bt_busy,
             },
             "remote_cards": self.remote_cards().iter().map(|c| json!({"address": c.address.as_str(), "title": c.title.as_str(), "status": c.status.as_str()})).collect::<Vec<_>>(),
+            "profiles": self.profile_list().iter().map(|p| json!({"id": p["id"], "name": p["name"], "active": p["id"] == self.profiles["active"]})).collect::<Vec<_>>(),
+            "studio": self.studio_profile().map(|p| json!({"id": p["id"], "name": p["name"], "avatar": p["avatar"], "color": p["color"], "part": self.studio_part})),
         })
     }
 
@@ -850,6 +896,19 @@ impl Options {
                     return Err(RpcError::new(code::NOT_FOUND, format!("{path} is not on the open item")));
                 }
                 self.set(&path, value);
+            }
+            "settings.avatar" => {
+                let action = params["action"].as_str().unwrap_or_default().to_owned();
+                if !matches!(
+                    action.as_str(),
+                    "edit" | "new" | "part" | "set" | "random" | "name" | "color" | "activate" | "delete"
+                ) {
+                    return Err(RpcError::invalid_params(
+                        "action is edit, new, part, set, random, name, color, activate or delete",
+                    ));
+                }
+                self.avatar_action(&action, params).map_err(RpcError::invalid_params)?;
+                self.refresh();
             }
             "settings.remote" => {
                 #[derive(Deserialize, Default)]
@@ -965,6 +1024,160 @@ impl Options {
             _ => self.status = format!("no remote {address:?}"),
         }
         self.refresh();
+    }
+
+    fn profile_list(&self) -> Vec<Value> {
+        self.profiles["profiles"].as_array().cloned().unwrap_or_default()
+    }
+
+    /// The profile in the studio: the one picked, else the active one.
+    fn studio_profile(&self) -> Option<Value> {
+        let list = self.profile_list();
+        let want = self.studio_id.clone().or_else(|| self.profiles["active"].as_str().map(str::to_owned))?;
+        list.into_iter().find(|p| p["id"] == want.as_str())
+    }
+
+    fn avatar_image(avatar: &Value, size: u32) -> slint::Image {
+        let a: neontv_assets::avatar::Avatar = serde_json::from_value(avatar.clone()).unwrap_or_default();
+        slint::Image::load_from_svg_data(neontv_assets::avatar::svg(&a, size).as_bytes()).unwrap_or_default()
+    }
+
+    /// The studio's buttons (and `settings.avatar`).
+    fn avatar_action(&mut self, action: &str, p: &Value) -> Result<(), String> {
+        use neontv_assets::avatar::{Avatar, PARTS};
+        let current = self.studio_profile();
+        let id = || current.as_ref().and_then(|c| c["id"].as_str()).map(str::to_owned).ok_or("no profile picked");
+        match action {
+            "edit" => {
+                let want = p["id"].as_str().unwrap_or_default();
+                if !self.profile_list().iter().any(|x| x["id"] == want) {
+                    return Err(format!("no profile {want:?}"));
+                }
+                self.studio_id = Some(want.to_owned());
+            }
+            "new" => {
+                let taken: Vec<String> =
+                    self.profile_list().iter().filter_map(|x| x["name"].as_str().map(str::to_lowercase)).collect();
+                let name = p["name"].as_str().map(str::to_owned).unwrap_or_else(|| {
+                    (1..)
+                        .map(|n| format!("Player {n}"))
+                        .find(|n| !taken.contains(&n.to_lowercase()))
+                        .expect("a free name")
+                });
+                let _ = self.calls.call("profile.create", json!({"name": name}), Pending::ProfileMade);
+            }
+            "part" => {
+                let part = p["part"].as_str().unwrap_or_default();
+                if !PARTS.iter().any(|(x, _, _)| *x == part) {
+                    return Err(format!("no part {part:?}"));
+                }
+                self.studio_part = part.to_owned();
+            }
+            "set" | "random" => {
+                let id = id()?;
+                let mut avatar: Avatar =
+                    current.as_ref().and_then(|c| serde_json::from_value(c["avatar"].clone()).ok()).unwrap_or_default();
+                if action == "set" {
+                    let part = p["part"].as_str().unwrap_or(&self.studio_part).to_owned();
+                    let value = p["value"].as_u64().ok_or("`value` is required")? as usize;
+                    avatar.set(&part, value)?;
+                } else {
+                    let seed = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(1, |d| d.as_nanos() as u64);
+                    avatar = Avatar::random(seed);
+                }
+                // Show it at once; neontvd confirms with profile.changed.
+                if let Some(list) = self.profiles["profiles"].as_array_mut()
+                    && let Some(x) = list.iter_mut().find(|x| x["id"] == id.as_str())
+                {
+                    x["avatar"] = json!(avatar);
+                }
+                let _ = self.calls.call(
+                    "profile.update",
+                    json!({"id": id, "avatar": avatar}),
+                    Pending::Set("NeonAvatar".into()),
+                );
+            }
+            "name" => {
+                let name = p["name"].as_str().unwrap_or_default().trim().to_owned();
+                if name.is_empty() {
+                    return Err("a profile needs a name".into());
+                }
+                let _ =
+                    self.calls.call("profile.update", json!({"id": id()?, "name": name}), Pending::Set("Name".into()));
+            }
+            "color" => {
+                let i = p["value"].as_u64().unwrap_or(0) as usize;
+                let c = ACCENTS.get(i).ok_or("no such colour")?;
+                let _ =
+                    self.calls.call("profile.update", json!({"id": id()?, "color": c}), Pending::Set("Colour".into()));
+            }
+            "activate" => {
+                let _ = self.calls.call("profile.select", json!({"id": id()?}), Pending::Set("Active profile".into()));
+            }
+            "delete" => {
+                let _ = self.calls.call("profile.delete", json!({"id": id()?}), Pending::Set("Profile deleted".into()));
+                self.studio_id = None;
+            }
+            _ => return Err(format!("unknown action {action:?}")),
+        }
+        Ok(())
+    }
+
+    fn studio_to_ui(&self, ui: &OptionsWindow) {
+        use neontv_assets::avatar::{PARTS, choice_names, palette};
+        let studio = self.studio_profile();
+        let editing = studio.as_ref().and_then(|s| s["id"].as_str()).unwrap_or_default().to_owned();
+        let active = self.profiles["active"].as_str().unwrap_or_default();
+        let cards: Vec<ui::ProfileCard> = self
+            .profile_list()
+            .iter()
+            .map(|p| ui::ProfileCard {
+                id: p["id"].as_str().unwrap_or_default().into(),
+                name: p["name"].as_str().unwrap_or_default().into(),
+                avatar: Self::avatar_image(&p["avatar"], 144),
+                active: p["id"] == active,
+                editing: p["id"] == editing.as_str(),
+            })
+            .collect();
+        ui.set_profile_cards(model(cards));
+        ui.set_studio_id(editing.as_str().into());
+        let Some(s) = studio else { return };
+        ui.set_studio_name(s["name"].as_str().unwrap_or_default().into());
+        ui.set_studio_avatar(Self::avatar_image(&s["avatar"], 440));
+        ui.set_studio_active(s["id"] == active);
+        let parts: Vec<ui::Choice> = PARTS
+            .iter()
+            .map(|(p, label, _)| ui::Choice {
+                label: (*label).into(),
+                value: (*p).into(),
+                current: *p == self.studio_part,
+            })
+            .collect();
+        ui.set_studio_parts(model(parts));
+        let current = s["avatar"][self.studio_part.as_str()].as_u64().unwrap_or(0) as i32;
+        let n = PARTS.iter().find(|(p, _, _)| *p == self.studio_part).map_or(0, |(_, _, n)| *n);
+        let choices: Vec<ui::PartChoice> = (0..n)
+            .map(|i| {
+                let swatch = palette(&self.studio_part)
+                    .and_then(|pal| pal.get(i))
+                    .and_then(|c| c.parse::<neontv_config::types::Color>().ok());
+                ui::PartChoice {
+                    label: choice_names(&self.studio_part).get(i).copied().unwrap_or_default().into(),
+                    value: i as i32,
+                    current: i as i32 == current,
+                    is_color: swatch.is_some(),
+                    swatch: swatch.map(color).unwrap_or_default(),
+                }
+            })
+            .collect();
+        ui.set_studio_choices(model(choices));
+        let colors: Vec<slint::Color> =
+            ACCENTS.iter().filter_map(|c| c.parse::<neontv_config::types::Color>().ok()).map(color).collect();
+        ui.set_studio_colors(model(colors));
+        let fav = s["color"].as_str().unwrap_or_default();
+        ui.set_studio_color(ACCENTS.iter().position(|c| c.eq_ignore_ascii_case(fav)).map_or(-1, |i| i as i32));
     }
 
     /// BlueZ's remotes, with what the compositor knows (player, battery).

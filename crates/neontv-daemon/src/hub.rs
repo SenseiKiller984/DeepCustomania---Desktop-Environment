@@ -137,6 +137,10 @@ pub struct Hub {
     registry: Arc<Registry>,
     jobs: Jobs,
     log: Option<LogHandle>,
+    /// NeonBoard's memos, notices and activity.
+    board: crate::board::Board,
+    /// NeonAvatar profiles.
+    profiles: crate::profiles::Profiles,
     pub(crate) stopping: bool,
 }
 
@@ -248,6 +252,20 @@ pub const DAEMON_METHODS: &[&str] = &[
     m::PKG_UPGRADE,
     m::PKG_JOBS,
     m::PKG_CANCEL,
+    "board.state",
+    "board.day",
+    "board.month",
+    "board.post",
+    "board.notify",
+    "board.read",
+    "board.delete",
+    "board.track",
+    "profile.list",
+    "profile.create",
+    "profile.update",
+    "profile.delete",
+    "profile.select",
+    "profile.random",
 ];
 
 /// Topics the daemon emits.
@@ -270,6 +288,8 @@ pub const DAEMON_TOPICS: &[&str] = &[
     topic::PKG_JOB_PROGRESS,
     topic::PKG_JOB_LOG,
     topic::PKG_JOB_FINISHED,
+    "board.changed",
+    "profile.changed",
 ];
 
 enum Dispatch {
@@ -298,6 +318,10 @@ impl Hub {
         let conn_ids = Arc::new(AtomicU64::new(1));
         let accept = server::spawn_accept(listener, tx.clone(), conn_ids.clone(), limits.clone());
         let registry = Arc::new(Self::build_registry(&cfg.store));
+        let data_dir = overrides.pack_root.clone().unwrap_or_else(|| xdg::data_home().join("neontv"));
+        let mut board = crate::board::Board::load(data_dir.join("board.json"));
+        board.prune(&neontv_assets::clock::today(), cfg.board.keep_days);
+        let profiles = crate::profiles::Profiles::load(data_dir.join("profiles.json"));
         let mut hub = Self {
             tx,
             engine,
@@ -319,6 +343,8 @@ impl Hub {
             registry,
             jobs: Jobs::default(),
             log,
+            board,
+            profiles,
             stopping: false,
         };
         hub.update_watcher();
@@ -527,6 +553,179 @@ impl Hub {
     // ───────────────────────────── events ─────────────────────────────
 
     fn emit(&mut self, topic: &str, data: Value) {
+        if self.engine.config().board.system_notices
+            && !topic.starts_with("board.")
+            && let Some((title, text, read)) =
+                crate::board::notice_for(topic, &data, data["job"].as_u64().and_then(|j| self.jobs.detail(j)).as_ref())
+        {
+            let new = crate::board::New {
+                kind: Some(crate::board::Kind::Notice),
+                title,
+                text,
+                app: "neontv".into(),
+                icon: "neontv-board".into(),
+                read,
+                ..Default::default()
+            };
+            if let Ok(e) = self.board.post(new, now_ms()) {
+                let unread = self.board.unread();
+                self.emit_now(topic, data);
+                self.emit(
+                    "board.changed",
+                    json!({"action": "posted", "id": e.id, "kind": e.kind, "day": e.day, "unread": unread}),
+                );
+                return;
+            }
+        }
+        self.emit_now(topic, data);
+    }
+
+    // ───────────────────────────── board ─────────────────────────────
+
+    fn board_call(&mut self, method: &str, req: &Request) -> Result<Value, RpcError> {
+        use crate::board::{Kind, New};
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct P {
+            day: Option<String>,
+            month: Option<String>,
+            id: Option<u64>,
+            ids: Vec<u64>,
+            all: bool,
+            title: String,
+            text: String,
+            color: String,
+            app: String,
+            label: String,
+            icon: String,
+            author: String,
+            seconds: u64,
+        }
+        let p: P = params(req)?;
+        let today = neontv_assets::clock::today();
+        let day = match &p.day {
+            Some(d) => {
+                let (y, m, dd) = neontv_assets::clock::parse_day(d)
+                    .ok_or_else(|| RpcError::invalid_params(format!("{d:?} is not a day (YYYY-MM-DD)")))?;
+                neontv_assets::clock::day_key(y, m, dd)
+            }
+            None => today.clone(),
+        };
+        let changed = |hub: &mut Self, action: &str, id: Option<u64>, kind: Option<Kind>, day: &str| {
+            let unread = hub.board.unread();
+            hub.emit("board.changed", json!({"action": action, "id": id, "kind": kind, "day": day, "unread": unread}));
+        };
+        match method {
+            "board.state" => Ok(json!({"unread": self.board.unread(), "today": self.board.day(&today)})),
+            "board.day" => Ok(self.board.day(&day)),
+            "board.month" => {
+                let (y, m) = match &p.month {
+                    Some(s) => neontv_assets::clock::parse_month(s)
+                        .ok_or_else(|| RpcError::invalid_params(format!("{s:?} is not a month (YYYY-MM)")))?,
+                    None => {
+                        let (y, m, _) = neontv_assets::clock::parse_day(&day).unwrap_or((1970, 1, 1));
+                        (y, m)
+                    }
+                };
+                Ok(self.board.month(y, m))
+            }
+            "board.post" | "board.notify" => {
+                let kind = if method == "board.post" { Kind::Memo } else { Kind::Notice };
+                let new = New {
+                    kind: Some(kind),
+                    day: p.day.clone(),
+                    title: p.title,
+                    text: p.text,
+                    color: p.color,
+                    app: p.app,
+                    icon: p.icon,
+                    author: p.author,
+                    read: false,
+                };
+                let e = self.board.post(new, now_ms()).map_err(RpcError::invalid_params)?;
+                changed(self, "posted", Some(e.id), Some(e.kind), &e.day.clone());
+                Ok(json!(e))
+            }
+            "board.read" => {
+                let n = if p.all {
+                    self.board.mark_read(&[], None)
+                } else if !p.ids.is_empty() || p.id.is_some() {
+                    let ids: Vec<u64> = p.ids.iter().copied().chain(p.id).collect();
+                    self.board.mark_read(&ids, None)
+                } else {
+                    self.board.mark_read(&[], Some(&day))
+                };
+                if n > 0 {
+                    changed(self, "read", None, None, &day);
+                }
+                Ok(json!({"marked": n, "unread": self.board.unread()}))
+            }
+            "board.delete" => {
+                let id = p.id.ok_or_else(|| RpcError::invalid_params("`id` is required"))?;
+                let e =
+                    self.board.delete(id).ok_or_else(|| RpcError::new(code::NOT_FOUND, format!("no entry {id}")))?;
+                changed(self, "deleted", Some(id), Some(e.kind), &e.day);
+                Ok(json!(e))
+            }
+            "board.track" => {
+                if p.app.is_empty() {
+                    return Err(RpcError::invalid_params("`app` is required"));
+                }
+                let seconds = p.seconds.min(3600);
+                self.board.track(&today, &p.app, &p.label, seconds);
+                Ok(json!({"day": today, "seconds": seconds}))
+            }
+            _ => Err(RpcError::method_not_found(method)),
+        }
+    }
+
+    // ───────────────────────────── profiles ─────────────────────────────
+
+    fn profile_call(&mut self, method: &str, req: &Request) -> Result<Value, RpcError> {
+        use neontv_assets::avatar::Avatar;
+        #[derive(Deserialize, Default)]
+        #[serde(default)]
+        struct P {
+            id: String,
+            name: Option<String>,
+            avatar: Option<Avatar>,
+            color: Option<String>,
+            seed: Option<u64>,
+        }
+        let p: P = params(req)?;
+        let bad = |e: String| {
+            if e.starts_with("no profile") { RpcError::new(code::NOT_FOUND, e) } else { RpcError::invalid_params(e) }
+        };
+        let (action, result) = match method {
+            "profile.list" => return Ok(self.profiles.to_json()),
+            "profile.random" => {
+                return Ok(json!(Avatar::random(p.seed.unwrap_or_else(now_ms))));
+            }
+            "profile.create" => {
+                let name = p.name.unwrap_or_default();
+                let made = self
+                    .profiles
+                    .create(&name, p.avatar, p.color.as_deref().unwrap_or_default(), now_ms())
+                    .map_err(bad)?;
+                ("created", json!(made))
+            }
+            "profile.update" => {
+                let change = crate::profiles::Change { name: p.name, avatar: p.avatar, color: p.color };
+                ("updated", json!(self.profiles.update(&p.id, change).map_err(bad)?))
+            }
+            "profile.delete" => ("deleted", json!(self.profiles.delete(&p.id).map_err(bad)?)),
+            "profile.select" => {
+                self.profiles.select(&p.id).map_err(bad)?;
+                ("selected", json!(self.profiles.get(&p.id)))
+            }
+            _ => return Err(RpcError::method_not_found(method)),
+        };
+        let active = self.profiles.active().map(|a| a.id.clone());
+        self.emit("profile.changed", json!({"action": action, "id": result["id"], "active": active}));
+        Ok(result)
+    }
+
+    fn emit_now(&mut self, topic: &str, data: Value) {
         self.seq += 1;
         let seq = self.seq;
         let time_ms = now_ms();
@@ -843,6 +1042,11 @@ impl Hub {
             m::PKG_INSTALL | m::PKG_REMOVE | m::PKG_UPGRADE => self.pkg_change(req).into(),
             m::PKG_JOBS => self.pkg_jobs(req).into(),
             m::PKG_CANCEL => self.pkg_cancel(req).into(),
+
+            "board.state" | "board.day" | "board.month" | "board.post" | "board.notify" | "board.read"
+            | "board.delete" | "board.track" => self.board_call(method, req).into(),
+            "profile.list" | "profile.create" | "profile.update" | "profile.delete" | "profile.select"
+            | "profile.random" => self.profile_call(method, req).into(),
 
             other => self.route(conn, req, other),
         }

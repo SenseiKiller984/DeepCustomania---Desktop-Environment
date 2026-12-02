@@ -12,7 +12,7 @@ DOCDIR  := $(DESTDIR)$(PREFIX)/share/doc/neontv
 SESSDIR := $(DESTDIR)$(PREFIX)/share/wayland-sessions
 UDEVDIR := $(DESTDIR)$(PREFIX)/lib/udev/rules.d
 TARGET  := target/$(if $(filter dev,$(PROFILE)),debug,$(PROFILE))
-BINS    := neontvd neontv-session neontv-compositor neontv-sound neontv-store neontv-settings neontv-files neontv-polkit neontvctl
+BINS    := neontvd neontv-session neontv-compositor neontv-sound neontv-store neontv-settings neontv-files neontv-board neontv-polkit neontvctl
 
 .PHONY: all build test check fmt clippy bless install uninstall clean
 

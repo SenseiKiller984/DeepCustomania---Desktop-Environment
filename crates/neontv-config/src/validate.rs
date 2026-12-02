@@ -169,6 +169,7 @@ fn check(c: &Config) -> Checker {
     }
     k.range("keys.height", c.keys.height, 0.2, 0.6);
     k.range("remote.speed", c.remote.speed, 0.2, 5.0);
+    k.range("board.keep_days", f64::from(c.board.keep_days), 1.0, 36500.0);
     k.range("boot.check_timeout_s", f64::from(c.boot.check_timeout_s), 1.0, 120.0);
     k.range("boot.min_free_gib", c.boot.min_free_gib, 0.0, 1000.0);
     k.range("boot.min_battery", f64::from(c.boot.min_battery), 0.0, 100.0);

@@ -86,6 +86,7 @@ impl Neon {
         self.activity();
         let pos = self.clamp_to_screens(pos);
         self.pointer_location = pos;
+        self.picker_hover();
         // Crossing onto or off an extended screen moves the keyboard too.
         if self.keys.visible {
             self.keys_hover(neontv_grid::Point::new(pos.x, pos.y));
@@ -133,6 +134,18 @@ impl Neon {
             if state == ButtonState::Pressed {
                 self.boot_press();
             }
+            return;
+        }
+        // The profile picker: a card, or anywhere else to keep who is here.
+        if self.profiles.picker.is_some() && !self.modal() {
+            if state == ButtonState::Pressed {
+                self.picker_click();
+            }
+            return;
+        }
+        // The avatar chip on the grid asks who is here.
+        if button == BTN_LEFT && state == ButtonState::Pressed && self.on_profile_chip() {
+            self.open_picker();
             return;
         }
         // NeonKeys takes clicks on its panel (keys act on release).
@@ -275,6 +288,17 @@ impl Neon {
                 neon.suppressed_keys.insert(code);
                 return FilterResult::Intercept(KeyAction::Boot);
             }
+            // So does the profile picker.
+            if neon.profiles.picker.is_some() {
+                neon.suppressed_keys.insert(code);
+                return FilterResult::Intercept(match modified.as_str() {
+                    "left" => KeyAction::Nav(Dir::Left),
+                    "right" => KeyAction::Nav(Dir::Right),
+                    "return" | "kp_enter" | "space" => KeyAction::Activate,
+                    "escape" | "backspace" => KeyAction::Back,
+                    _ => KeyAction::None,
+                });
+            }
             let syms: Vec<String> = handle.raw_syms().iter().map(|s| keysym_name(*s)).collect();
             let now = neon.now();
             let mode = neon.cfg.general.mode.clone();
@@ -340,6 +364,10 @@ impl Neon {
         let now = self.now();
         if self.boot.active && !matches!(a, KeyAction::None | KeyAction::Vt(_)) {
             self.boot_press();
+            return;
+        }
+        if self.profiles.picker.is_some() && !matches!(a, KeyAction::None | KeyAction::Vt(_) | KeyAction::Binding(_)) {
+            self.picker_key(&a);
             return;
         }
         match a {

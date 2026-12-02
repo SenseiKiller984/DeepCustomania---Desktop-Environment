@@ -400,6 +400,7 @@ impl Neon {
         self.boot.last = Some(report.clone());
         self.ipc.emit("boot.done", report);
         self.dirty = true;
+        self.maybe_ask_who();
     }
 
     /// `boot.continue {force}`: go on (force: even while checking).

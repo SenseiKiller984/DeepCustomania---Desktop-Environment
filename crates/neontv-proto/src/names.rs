@@ -5,8 +5,10 @@ pub const EVENT_METHOD: &str = "event";
 
 /// Namespaces owned by `neontvd`. Clients may not register providers for these
 /// and may not emit events whose topic starts with one of them.
-pub const RESERVED_NAMESPACES: &[&str] =
-    &["neontv", "config", "mode", "events", "provider", "pkg", "process", "theme", "icons", "client", "ipc"];
+pub const RESERVED_NAMESPACES: &[&str] = &[
+    "neontv", "config", "mode", "events", "provider", "pkg", "process", "theme", "icons", "client", "ipc", "board",
+    "profile",
+];
 
 pub mod method {
     pub const HELLO: &str = "neontv.hello";

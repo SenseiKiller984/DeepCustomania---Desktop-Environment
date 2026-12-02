@@ -89,6 +89,10 @@ section! {
         pub keys: Keys,
         /// NeonBoot, the start-up sequence and its health checks.
         pub boot: Boot,
+        /// NeonBoard, the message board: memos, notices and daily activity.
+        pub board: Board,
+        /// NeonAvatar: the people who use this NeonTV (profiles and their avatars live in neontvd's data, not here).
+        pub profiles: ProfilesCfg,
         /// NeonRemote: IR-pointer remotes paired over Bluetooth (the kernel's hid-wiimote driver).
         pub remote: Remote,
         /// Mode profiles, keyed by name. Each profile is a partial configuration applied while the mode is active.
@@ -238,6 +242,34 @@ section! {
         /// Accelerometer units per g (driver dependent).
         #[default = 100.0]
         pub accel_g: f64,
+    }
+}
+
+section! {
+    pub struct ProfilesCfg {
+        /// After start-up, ask who is here when there are several profiles.
+        #[default = true]
+        pub pick_at_start: bool,
+        /// Show the active profile's avatar and name on the grid.
+        #[default = true]
+        pub show_on_grid: bool,
+    }
+}
+
+section! {
+    pub struct Board {
+        /// Days the board keeps (memos, notices and activity); older ones are dropped.
+        #[default = 365]
+        pub keep_days: u32,
+        /// Post notices about the system: how start-up went, Homebrew Store installs and removals, configuration errors.
+        #[default = true]
+        pub system_notices: bool,
+        /// Count how long each channel is used each day.
+        #[default = true]
+        pub track_activity: bool,
+        /// Show the number of unread notices on the corner button that opens the board.
+        #[default = true]
+        pub badge: bool,
     }
 }
 
@@ -703,12 +735,12 @@ section! {
             params: Some(serde_json::json!({"channel": "settings"})),
         })]
         pub left: CornerButton,
-        /// Bottom-right button (default: Storage).
+        /// Bottom-right button (default: NeonBoard, the message board; it shows the number of unread notices).
         #[default(CornerButton {
-            label: "Storage".into(),
-            icon: "neontv-storage".into(),
+            label: "NeonBoard".into(),
+            icon: "neontv-board".into(),
             call: "channel.open".into(),
-            params: Some(serde_json::json!({"channel": "files"})),
+            params: Some(serde_json::json!({"channel": "board"})),
         })]
         pub right: CornerButton,
     }
@@ -887,6 +919,18 @@ fn default_channels() -> Vec<ChannelSpec> {
         channel("monitor", K::Monitor, "System Monitor", &[], "", P::Monitor, 4),
         channel("visualizer", K::Visualizer, "Audio Visualizer", &[], "", P::Visualizer, 5),
     ]
+}
+
+/// Channels NeonTV always has without a tile of their own: opening one (a
+/// corner button, a hotkey, `channel.open`) gives it a tile while it runs.
+/// A pinned channel with the same id takes precedence.
+pub fn builtin_channels() -> Vec<ChannelSpec> {
+    use ChannelKind as K;
+    use PreviewKind as P;
+    vec![ChannelSpec {
+        slot: None,
+        ..channel("board", K::App, "NeonBoard", &["neontv-board"], "org.neontv.Board", P::Banner, 0)
+    }]
 }
 
 choice! {
@@ -1866,11 +1910,11 @@ section! {
 
 section! {
     pub struct SettingsMenu {
-        /// Items on each Options page. Item ids: `display`, `remote`, `keys`, `audio`, `theme`, `icons`, `sounds`, `input`, `gamepad`, `hotkeys`, `cursor`, `store`, `files`, `telemetry`, `modes`, `system`.
+        /// Items on each Options page. Item ids: `display`, `avatar`, `remote`, `keys`, `audio`, `theme`, `icons`, `sounds`, `input`, `gamepad`, `hotkeys`, `cursor`, `store`, `files`, `telemetry`, `modes`, `system`.
         #[default(vec![
             svec(&["display", "audio", "theme", "icons"]),
             svec(&["input", "gamepad", "hotkeys", "cursor"]),
-            svec(&["remote", "keys", "sounds", "modes"]),
+            svec(&["avatar", "remote", "keys", "sounds"]),
             svec(&["store", "files", "telemetry", "system"]),
         ])]
         pub pages: Vec<Vec<String>>,

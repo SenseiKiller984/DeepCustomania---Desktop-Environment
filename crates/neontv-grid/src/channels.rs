@@ -166,6 +166,20 @@ impl ChannelMap {
         m
     }
 
+    /// Add a channel from a spec that is not pinned (a built-in channel the
+    /// user's list leaves out), in the first free slot, for as long as it
+    /// has windows. False when there is no room.
+    pub fn add_transient(&mut self, spec: &neontv_config::schema::ChannelSpec) -> bool {
+        if self.get(&spec.id).is_some() {
+            return true;
+        }
+        let Some((page, slot)) = self.first_free_from(0, 0) else { return false };
+        let mut ch = pinned_channel(spec, page, slot);
+        ch.pinned = false;
+        self.channels.push(ch);
+        true
+    }
+
     fn place_pinned(&mut self, cfg: &Config) {
         let slots = self.settings.slots;
         // Explicit slots first, then the rest in order.

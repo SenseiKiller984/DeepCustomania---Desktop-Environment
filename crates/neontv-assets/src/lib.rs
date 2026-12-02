@@ -12,6 +12,7 @@
 //! * [`pack`]: discovering and installing packs; [`builtin`]: the default
 //!   theme and icon pack compiled into the binary.
 
+pub mod avatar;
 pub mod builtin;
 pub mod clock;
 #[cfg(feature = "render")]

@@ -89,6 +89,84 @@ pub fn format(fmt: &str, tm: &Tm, blink_off: bool) -> String {
     out
 }
 
+/// Days since 1970-01-01 of a civil date (proleptic Gregorian).
+pub fn day_number(year: i32, month: u32, day: u32) -> i64 {
+    let y = i64::from(year) - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let m = i64::from(month);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// The civil date of a day number.
+pub fn from_day_number(n: i64) -> (i32, u32, u32) {
+    let z = n + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = (yoe + era * 400 + i64::from(m <= 2)) as i32;
+    (y, m, d)
+}
+
+/// Day of the week (0 = Sunday).
+pub fn weekday(year: i32, month: u32, day: u32) -> u32 {
+    (day_number(year, month, day) + 4).rem_euclid(7) as u32
+}
+
+pub fn days_in_month(year: i32, month: u32) -> u32 {
+    let (ny, nm) = if month == 12 { (year + 1, 1) } else { (year, month + 1) };
+    (day_number(ny, nm, 1) - day_number(year, month, 1)) as u32
+}
+
+/// `YYYY-MM-DD`.
+pub fn day_key(year: i32, month: u32, day: u32) -> String {
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// Today (local time) as `YYYY-MM-DD`.
+pub fn today() -> String {
+    let t = local(SystemTime::now());
+    day_key(t.year, t.month, t.day)
+}
+
+/// The local day of a time as `YYYY-MM-DD`.
+pub fn day_of(t: SystemTime) -> String {
+    let t = local(t);
+    day_key(t.year, t.month, t.day)
+}
+
+/// Parse `YYYY-MM-DD` (a valid date).
+pub fn parse_day(s: &str) -> Option<(i32, u32, u32)> {
+    let mut it = s.trim().splitn(3, '-');
+    let y: i32 = it.next()?.parse().ok()?;
+    let m: u32 = it.next()?.parse().ok()?;
+    let d: u32 = it.next()?.parse().ok()?;
+    ((1..=12).contains(&m) && d >= 1 && d <= days_in_month(y, m)).then_some((y, m, d))
+}
+
+/// Parse `YYYY-MM`.
+pub fn parse_month(s: &str) -> Option<(i32, u32)> {
+    let (y, m) = s.trim().split_once('-')?;
+    let (y, m): (i32, u32) = (y.parse().ok()?, m.parse().ok()?);
+    (1..=12).contains(&m).then_some((y, m))
+}
+
+/// A day name and date for headings ("Wednesday 2 December 2026").
+pub fn long_day(year: i32, month: u32, day: u32) -> String {
+    format!("{} {day} {} {year}", DAYS[weekday(year, month, day) as usize], MONTHS[(month as usize + 11) % 12])
+}
+
+/// The month's name.
+pub fn month_name(month: u32) -> &'static str {
+    MONTHS[(month as usize + 11) % 12]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,5 +181,22 @@ mod tests {
         assert_eq!(format("%q", &tm, false), "%q");
         let now = local(SystemTime::now());
         assert!(now.year >= 2024 && (1..=12).contains(&now.month));
+    }
+
+    #[test]
+    fn calendar() {
+        assert_eq!(day_number(1970, 1, 1), 0);
+        assert_eq!(from_day_number(day_number(2026, 12, 2)), (2026, 12, 2));
+        assert_eq!(from_day_number(day_number(2000, 2, 29) + 1), (2000, 3, 1));
+        assert_eq!(weekday(2026, 12, 2), 3, "a Wednesday");
+        assert_eq!(weekday(1970, 1, 1), 4);
+        assert_eq!(days_in_month(2024, 2), 29);
+        assert_eq!(days_in_month(2026, 2), 28);
+        assert_eq!(days_in_month(2026, 12), 31);
+        assert_eq!(parse_day("2026-12-02"), Some((2026, 12, 2)));
+        assert_eq!(parse_day("2026-02-30"), None);
+        assert_eq!(parse_month("2026-13"), None);
+        assert_eq!(long_day(2026, 12, 2), "Wednesday 2 December 2026");
+        assert_eq!(today().len(), 10);
     }
 }

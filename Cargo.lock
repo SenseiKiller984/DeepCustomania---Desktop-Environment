@@ -3274,6 +3274,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "neontv-board"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "neontv-assets",
+ "neontv-config",
+ "neontv-daemon",
+ "neontv-ipc",
+ "neontv-ui",
+ "png",
+ "serde",
+ "serde_json",
+ "slint",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "neontv-compositor"
 version = "0.1.0"
 dependencies = [
