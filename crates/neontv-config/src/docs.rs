@@ -24,6 +24,12 @@ pub struct KeyDoc {
     /// Allowed values for enumerations, with their descriptions.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub values: Vec<(String, String)>,
+    /// Smallest accepted value of a number.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minimum: Option<f64>,
+    /// Largest accepted value of a number.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub maximum: Option<f64>,
 }
 
 /// JSON Schema (draft 2020-12) for the whole configuration.
@@ -56,27 +62,21 @@ fn enum_values(s: &Value) -> Vec<(String, String)> {
     if let Some(list) = s.get("enum").and_then(Value::as_array) {
         return list.iter().filter_map(Value::as_str).map(|v| (v.to_owned(), String::new())).collect();
     }
-    if let Some(list) = s.get("oneOf").and_then(Value::as_array) {
-        let consts: Vec<(String, String)> = list
-            .iter()
-            .filter_map(|o| {
-                let c = o.get("const")?.as_str()?;
-                Some((c.to_owned(), o.get("description").and_then(Value::as_str).unwrap_or_default().to_owned()))
-            })
-            .collect();
-        if consts.len() == list.len() {
-            return consts;
+    let Some(list) = s.get("oneOf").and_then(Value::as_array) else { return Vec::new() };
+    // Variants with doc comments are `{const, description}`; the others are
+    // grouped as `{enum: [...]}`; internally tagged enums carry `kind`.
+    let mut out = Vec::new();
+    for o in list {
+        let about = o.get("description").and_then(Value::as_str).unwrap_or_default().to_owned();
+        if let Some(c) = o.get("const").and_then(Value::as_str) {
+            out.push((c.to_owned(), about));
+        } else if let Some(vs) = o.get("enum").and_then(Value::as_array) {
+            out.extend(vs.iter().filter_map(Value::as_str).map(|v| (v.to_owned(), about.clone())));
+        } else if let Some(c) = o.pointer("/properties/kind/const").and_then(Value::as_str) {
+            out.push((c.to_owned(), about));
         }
-        // Internally tagged enum: list the tag values.
-        return list
-            .iter()
-            .filter_map(|o| {
-                let c = o.pointer("/properties/kind/const")?.as_str()?;
-                Some((c.to_owned(), o.get("description").and_then(Value::as_str).unwrap_or_default().to_owned()))
-            })
-            .collect();
     }
-    Vec::new()
+    out
 }
 
 fn type_label(s: &Value, defs: &Map<String, Value>) -> String {
@@ -137,6 +137,8 @@ fn walk(out: &mut Vec<KeyDoc>, path: &str, node: &Value, defs: &Map<String, Valu
                 default: None,
                 description: desc,
                 values: vec![],
+                minimum: None,
+                maximum: None,
             });
         }
         for (k, child) in props {
@@ -146,7 +148,16 @@ fn walk(out: &mut Vec<KeyDoc>, path: &str, node: &Value, defs: &Map<String, Valu
     }
     let kind = type_label(s, defs);
     let values = enum_values(s);
-    out.push(KeyDoc { path: path.into(), kind, section: false, default, description: desc, values });
+    out.push(KeyDoc {
+        path: path.into(),
+        kind,
+        section: false,
+        default,
+        description: desc,
+        values,
+        minimum: None,
+        maximum: None,
+    });
 
     // Document the fields of map entries and array elements that are tables.
     let element = if s.get("type").and_then(Value::as_str) == Some("object") {
@@ -170,6 +181,12 @@ pub fn reference() -> Vec<KeyDoc> {
     let defs = root.get("$defs").and_then(Value::as_object).cloned().unwrap_or_default();
     let mut out = Vec::new();
     walk(&mut out, "", &root, &defs, Some(Config::default_value()));
+    let limits = crate::validate::limits();
+    for d in &mut out {
+        if let Some((lo, hi)) = limits.get(&d.path) {
+            (d.minimum, d.maximum) = (*lo, *hi);
+        }
+    }
     out
 }
 
@@ -224,6 +241,11 @@ pub fn reference_markdown() -> String {
                 })
                 .collect();
             desc.push_str(&format!(" Values: {}.", vals.join(", ")));
+        }
+        match (d.minimum, d.maximum) {
+            (Some(lo), Some(hi)) => desc.push_str(&format!(" Range {lo}–{hi}.")),
+            (Some(lo), None) => desc.push_str(&format!(" At least {lo}.")),
+            _ => {}
         }
         md.push_str(&format!("| `{}` | {} | {} | {} |\n", cell(&d.path), cell(&d.kind), default, cell(&desc)));
         // Top-level non-table keys (only `modes`) end their own table.

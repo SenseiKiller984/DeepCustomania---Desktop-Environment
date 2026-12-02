@@ -1,3 +1,4 @@
+import { Palette, NeonButton, Chip, Bar } from "../../neontv-ui/ui/neon.slint";
 // NeonTV Homebrew Store. Colours and fonts come from the active theme pack
 // through the `Palette` global, which the Rust side updates live.
 
@@ -25,124 +26,16 @@ export struct JobRow {
     state: string,
 }
 
-export global Palette {
-    in-out property <color> background: #07060d;
-    in-out property <color> surface: #12101c;
-    in-out property <color> surface-alt: #1b1830;
-    in-out property <color> text: #f2ecff;
-    in-out property <color> text-dim: #9c94b8;
-    in-out property <color> accent: #ff2bd6;
-    in-out property <color> accent-alt: #00e5ff;
-    in-out property <color> frame: #3a3360;
-    in-out property <color> glow: #ff2bd6;
-    in-out property <color> button: #16132a;
-    in-out property <color> success: #39ff14;
-    in-out property <color> warning: #ffb020;
-    in-out property <color> urgent: #ff3860;
-    in-out property <color> progress: #00e5ff;
-    in-out property <color> progress-track: #2a2545;
-    in-out property <string> font: "Inter";
-    in-out property <string> title-font: "Inter";
-    in-out property <string> mono-font: "DejaVu Sans Mono";
+export { Palette }
 
-    public pure function backend-color(backend: string) -> color {
-        if backend == "aur" { return accent; }
-        if backend == "pacman" { return accent-alt; }
-        if backend == "flatpak" { return success; }
-        if backend == "apt" { return warning; }
-        return text-dim;
-    }
-}
-
-component NeonButton inherits Rectangle {
-    in property <string> text;
-    in property <bool> primary;
-    in property <bool> danger;
-    in property <bool> enabled: true;
-    callback clicked();
-    width: label.preferred-width + 28px;
-    height: 34px;
-    border-radius: self.height / 2;
-    background: !enabled ? Palette.surface-alt
-        : primary ? (touch.has-hover ? Palette.accent.brighter(15%) : Palette.accent)
-        : (touch.has-hover ? Palette.surface-alt.brighter(30%) : Palette.button);
-    border-width: primary ? 0 : 1.5px;
-    border-color: danger ? Palette.urgent : (touch.has-hover ? Palette.accent : Palette.frame);
-    drop-shadow-blur: primary && touch.has-hover ? 14px : 0;
-    drop-shadow-color: Palette.glow.with-alpha(60%);
-    animate background, border-color { duration: 120ms; }
-    label := Text {
-        text: root.text;
-        color: !root.enabled ? Palette.text-dim : root.primary ? Palette.background : root.danger ? Palette.urgent : Palette.text;
-        font-weight: 600;
-        font-size: 13px;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-    touch := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
-
-component Chip inherits Rectangle {
-    in property <string> text;
-    in property <bool> active;
-    in property <int> badge: 0;
-    callback clicked();
-    height: 34px;
-    min-width: label.preferred-width + (badge > 0 ? 52px : 30px);
-    border-radius: 17px;
-    background: active ? Palette.accent.with-alpha(18%) : (touch.has-hover ? Palette.surface-alt : transparent);
-    border-width: 1.5px;
-    border-color: active ? Palette.accent : (touch.has-hover ? Palette.frame.brighter(30%) : Palette.frame);
-    animate background, border-color { duration: 120ms; }
-    HorizontalLayout {
-        padding-left: 15px;
-        padding-right: 15px;
-        spacing: 8px;
-        label := Text {
-            text: root.text;
-            color: root.active ? Palette.text : Palette.text-dim;
-            font-weight: root.active ? 700 : 500;
-            font-size: 13px;
-            vertical-alignment: center;
-        }
-        if root.badge > 0: Rectangle {
-            y: (parent.height - self.height) / 2;
-            width: max(22px, count.preferred-width + 12px);
-            height: 20px;
-            border-radius: 10px;
-            background: Palette.accent;
-            count := Text {
-                text: root.badge;
-                color: Palette.background;
-                font-size: 11px;
-                font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-        }
-    }
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
-
-component Bar inherits Rectangle {
-    in property <float> value;
-    height: 8px;
-    border-radius: 4px;
-    background: Palette.progress-track;
-    clip: true;
-    Rectangle {
-        x: 0;
-        width: root.value < 0 ? parent.width * 0.3 : parent.width * clamp(root.value, 0, 1);
-        border-radius: 4px;
-        background: @linear-gradient(90deg, Palette.accent-alt 0%, Palette.progress 100%);
-        animate width { duration: 200ms; }
+// Colour of each package backend.
+global Backends {
+    public pure function color(backend: string) -> color {
+        if backend == "aur" { return Palette.accent; }
+        if backend == "pacman" { return Palette.accent-alt; }
+        if backend == "flatpak" { return Palette.success; }
+        if backend == "apt" { return Palette.warning; }
+        return Palette.text-dim;
     }
 }
 
@@ -171,12 +64,12 @@ component CardView inherits Rectangle {
         width: 52px;
         height: 52px;
         border-radius: 14px;
-        background: Palette.backend-color(root.card.backend).with-alpha(16%);
+        background: Backends.color(root.card.backend).with-alpha(16%);
         border-width: 1.5px;
-        border-color: Palette.backend-color(root.card.backend);
+        border-color: Backends.color(root.card.backend);
         Text {
             text: root.card.monogram;
-            color: Palette.backend-color(root.card.backend);
+            color: Backends.color(root.card.backend);
             font-size: 24px;
             font-weight: 800;
             font-family: Palette.title-font;
@@ -206,10 +99,10 @@ component CardView inherits Rectangle {
                 height: 20px;
                 width: tag.preferred-width + 14px;
                 border-radius: 10px;
-                background: Palette.backend-color(root.card.backend).with-alpha(20%);
+                background: Backends.color(root.card.backend).with-alpha(20%);
                 tag := Text {
                     text: root.card.backend;
-                    color: Palette.backend-color(root.card.backend);
+                    color: Backends.color(root.card.backend);
                     font-size: 11px;
                     font-weight: 700;
                     horizontal-alignment: center;
@@ -592,7 +485,7 @@ export component StoreWindow inherits Window {
                 x: 28px;
                 y: 60px;
                 text: root.details.backend + " · " + root.details.version + " · " + root.details.category;
-                color: Palette.backend-color(root.details.backend);
+                color: Backends.color(root.details.backend);
                 font-size: 13px;
             }
             NeonButton {

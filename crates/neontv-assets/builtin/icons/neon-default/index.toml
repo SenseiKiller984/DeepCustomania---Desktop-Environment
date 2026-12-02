@@ -9,3 +9,19 @@ sizes = [16, 24, 32, 48, 64, 128, 256]
 [aliases]
 # Channel ids and button names map onto the shell glyphs.
 "neontv-terminal-app" = "neontv-terminal"
+
+# Freedesktop names the Storage channel asks for, served by NeonTV art.
+"folder" = "neontv-folder"
+"user-home" = "neontv-home"
+"user-trash" = "neontv-trash"
+"drive-removable-media" = "neontv-drive"
+"drive-harddisk" = "neontv-drive"
+"text-x-generic" = "neontv-file-text"
+"text-x-script" = "neontv-file-code"
+"image-x-generic" = "neontv-file-image"
+"audio-x-generic" = "neontv-file-audio"
+"video-x-generic" = "neontv-file-video"
+"package-x-generic" = "neontv-file-archive"
+"x-office-document" = "neontv-file-doc"
+"application-x-executable" = "neontv-file-exec"
+"unknown" = "neontv-file"

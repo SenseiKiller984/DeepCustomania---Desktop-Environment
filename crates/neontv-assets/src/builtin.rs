@@ -20,8 +20,56 @@ pub const FILES: &[(&str, &[u8])] = &[
         include_bytes!("../builtin/icons/neon-default/scalable/neontv/neontv-back.svg"),
     ),
     (
+        "icons/neon-default/scalable/neontv/neontv-drive.svg",
+        include_bytes!("../builtin/icons/neon-default/scalable/neontv/neontv-drive.svg"),
+    ),
+    (
+        "icons/neon-default/scalable/neontv/neontv-file-archive.svg",
+        include_bytes!("../builtin/icons/neon-default/scalable/neontv/neontv-file-archive.svg"),
+    ),
+    (
+        "icons/neon-default/scalable/neontv/neontv-file-audio.svg",
+        include_bytes!("../builtin/icons/neon-default/scalable/neontv/neontv-file-audio.svg"),
+    ),
+    (
+        "icons/neon-default/scalable/neontv/neontv-file-code.svg",
+        include_bytes!("../builtin/icons/neon-default/scalable/neontv/neontv-file-code.svg"),
+    ),
+    (
+        "icons/neon-default/scalable/neontv/neontv-file-doc.svg",
+        include_bytes!("../builtin/icons/neon-default/scalable/neontv/neontv-file-doc.svg"),
+    ),
+    (
+        "icons/neon-default/scalable/neontv/neontv-file-exec.svg",
+        include_bytes!("../builtin/icons/neon-default/scalable/neontv/neontv-file-exec.svg"),
+    ),
+    (
+        "icons/neon-default/scalable/neontv/neontv-file-image.svg",
+        include_bytes!("../builtin/icons/neon-default/scalable/neontv/neontv-file-image.svg"),
+    ),
+    (
+        "icons/neon-default/scalable/neontv/neontv-file-text.svg",
+        include_bytes!("../builtin/icons/neon-default/scalable/neontv/neontv-file-text.svg"),
+    ),
+    (
+        "icons/neon-default/scalable/neontv/neontv-file-video.svg",
+        include_bytes!("../builtin/icons/neon-default/scalable/neontv/neontv-file-video.svg"),
+    ),
+    (
+        "icons/neon-default/scalable/neontv/neontv-file.svg",
+        include_bytes!("../builtin/icons/neon-default/scalable/neontv/neontv-file.svg"),
+    ),
+    (
         "icons/neon-default/scalable/neontv/neontv-files.svg",
         include_bytes!("../builtin/icons/neon-default/scalable/neontv/neontv-files.svg"),
+    ),
+    (
+        "icons/neon-default/scalable/neontv/neontv-folder.svg",
+        include_bytes!("../builtin/icons/neon-default/scalable/neontv/neontv-folder.svg"),
+    ),
+    (
+        "icons/neon-default/scalable/neontv/neontv-home.svg",
+        include_bytes!("../builtin/icons/neon-default/scalable/neontv/neontv-home.svg"),
     ),
     (
         "icons/neon-default/scalable/neontv/neontv-mode-advanced.svg",
@@ -78,6 +126,10 @@ pub const FILES: &[(&str, &[u8])] = &[
     (
         "icons/neon-default/scalable/neontv/neontv-terminal.svg",
         include_bytes!("../builtin/icons/neon-default/scalable/neontv/neontv-terminal.svg"),
+    ),
+    (
+        "icons/neon-default/scalable/neontv/neontv-trash.svg",
+        include_bytes!("../builtin/icons/neon-default/scalable/neontv/neontv-trash.svg"),
     ),
     (
         "icons/neon-default/scalable/neontv/neontv-visualizer.svg",

@@ -17,8 +17,6 @@ mod ui {
 }
 
 use model::{Jobs, Pkg, busy_text, category_query, monogram};
-use neontv_assets::pack::{self, Kind};
-use neontv_assets::theme::{Palette, Theme};
 use neontv_config::Config;
 use neontv_ipc::proto::{Id, RpcError, code};
 use neontv_ipc::{Bridge, BridgeEvent};
@@ -143,14 +141,6 @@ fn with_store(f: impl FnOnce(&mut Store)) {
             f(store);
         }
     });
-}
-
-fn slint_color(c: neontv_config::types::Color) -> slint::Color {
-    slint::Color::from_argb_u8(c.a, c.r, c.g, c.b)
-}
-
-fn first_family(list: &str, fallback: &str) -> SharedString {
-    list.split(',').map(str::trim).find(|f| !f.is_empty()).unwrap_or(fallback).into()
 }
 
 pub fn main_with_args(args: Args) -> anyhow::Result<()> {
@@ -389,34 +379,7 @@ impl Store {
 
     fn apply_palette(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        let theme = pack::find(Kind::Theme, &self.cfg.theme.pack, &pack::theme_dirs())
-            .and_then(|d| Theme::load(&d).ok())
-            .or_else(|| {
-                pack::find(Kind::Theme, neontv_assets::DEFAULT_PACK, &pack::theme_dirs())
-                    .and_then(|d| Theme::load(&d).ok())
-            });
-        let manifest = theme.as_ref().map(|t| t.manifest.clone()).unwrap_or_default();
-        let pal = Palette::resolve(&manifest, &self.cfg.theme.overrides);
-        let p = ui.global::<ui::Palette>();
-        let c = |t: &str| slint_color(pal.get(t));
-        p.set_background(c("background"));
-        p.set_surface(c("surface"));
-        p.set_surface_alt(c("surface_alt"));
-        p.set_text(c("text"));
-        p.set_text_dim(c("text_dim"));
-        p.set_accent(c("accent"));
-        p.set_accent_alt(c("accent_alt"));
-        p.set_frame(c("tile_frame"));
-        p.set_glow(slint_color(pal.color(&manifest.frame.glow)));
-        p.set_button(c("button"));
-        p.set_success(c("success"));
-        p.set_warning(c("warning"));
-        p.set_urgent(c("urgent"));
-        p.set_progress(c("progress"));
-        p.set_progress_track(c("progress_track"));
-        p.set_font(first_family(&manifest.fonts.ui, "Inter"));
-        p.set_title_font(first_family(&manifest.fonts.title, "Inter"));
-        p.set_mono_font(first_family(&manifest.fonts.mono, "DejaVu Sans Mono"));
+        neontv_ui::apply_palette!(ui, ui::Palette, neontv_ui::UiTheme::from_config(&self.cfg));
     }
 
     /// Results of the current tab after the category filter.

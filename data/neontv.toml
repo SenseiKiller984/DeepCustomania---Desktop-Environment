@@ -78,7 +78,7 @@ aspect = "16:9"
 safe_area_margin = 0.0
 # Scale used by outputs whose `scale` is 0.
 default_scale = 1.0
-# Variable refresh rate policy.
+# Variable refresh rate policy. One of: off, on, auto.
 vrr = "auto"
 # Per-output overrides keyed by connector name.
 
@@ -86,7 +86,7 @@ vrr = "auto"
 
 # Compositor rendering behaviour.
 [render]
-# Renderer implementation.
+# Renderer implementation. One of: gles, pixman, auto.
 backend = "auto"
 # Wait for vblank before presenting.
 vsync = true
@@ -110,7 +110,7 @@ opaque_regions = false
 [theme]
 # Theme pack name (a directory under one of the theme search paths). Hot-swapped live.
 pack = "neon-default"
-# Light/dark preference.
+# Light/dark preference. One of: dark, light, auto.
 variant = "dark"
 # Darken tiles that are not hovered (0–1).
 dim_unfocused = 0.0
@@ -137,7 +137,7 @@ inner_shadow = true
 
 # Grid background.
 [theme.background]
-# Background source.
+# Background source. One of: color, image, theme, shader.
 kind = "theme"
 # Colour used when `kind = "color"` (and behind transparent images).
 color = "#07060d"
@@ -249,7 +249,8 @@ blink_separator = true
 
 # Placement of the clock.
 [grid.clock.placement]
-# Anchor point on the output.
+# Anchor point on the output. One of: center, top, bottom, left, right, top_left, top_right,
+# bottom_left, bottom_right, pointer.
 anchor = "bottom"
 # Horizontal offset from the anchor in logical pixels.
 offset_x = 0.0
@@ -362,7 +363,8 @@ return_to_grid_on_close = true
 
 # Placement of the back button.
 [focus.back_button_placement]
-# Anchor point on the output.
+# Anchor point on the output. One of: center, top, bottom, left, right, top_left, top_right,
+# bottom_left, bottom_right, pointer.
 anchor = "top_left"
 # Horizontal offset from the anchor in logical pixels.
 offset_x = 24.0
@@ -377,7 +379,7 @@ output = "focused"
 default_presentation = "focus"
 # Show dialogs and transient windows as overlays.
 dialogs_as_overlay = true
-# Who draws window decorations.
+# Who draws window decorations. One of: none, server, client.
 decorations = "server"
 # Window rules, evaluated in order.
 rules = []
@@ -1199,7 +1201,7 @@ keywords = [
 [store.aur]
 # Show AUR packages in the store.
 enabled = true
-# Helper used to build and install AUR packages.
+# Helper used to build and install AUR packages. One of: paru, yay, auto, none.
 helper = "auto"
 # AUR RPC v5 endpoint.
 rpc_url = "https://aur.archlinux.org/rpc/v5"
@@ -1266,7 +1268,8 @@ temperature_unit = "celsius"
 
 # Placement of the telemetry panel.
 [telemetry.placement]
-# Anchor point on the output.
+# Anchor point on the output. One of: center, top, bottom, left, right, top_left, top_right,
+# bottom_left, bottom_right, pointer.
 anchor = "top_right"
 # Horizontal offset from the anchor in logical pixels.
 offset_x = -24.0

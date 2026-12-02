@@ -1,0 +1,441 @@
+import { Palette, NeonButton, Chip, Toggle, Stepper, Field, Swatch, TileButton } from "../../neontv-ui/ui/neon.slint";
+// NeonTV Options: pages of items; each item edits part of the
+// configuration live (and saves it).
+export { Palette }
+
+export struct ItemTile {
+    id: string,
+    label: string,
+    glyph: string,
+    hint: string,
+}
+
+// kind: 0 toggle, 1 choice, 2 number, 3 text, 4 colour, 5 JSON
+export struct Row {
+    path: string,
+    label: string,
+    description: string,
+    kind: int,
+    on: bool,
+    number: float,
+    minimum: float,
+    maximum: float,
+    step: float,
+    decimals: int,
+    text: string,
+    choices: [string],
+    chosen: int,
+    swatch: color,
+    modified: bool,
+}
+
+export struct PackCard {
+    id: string,
+    name: string,
+    detail: string,
+    active: bool,
+    swatches: [color],
+}
+
+export struct ModeCard {
+    id: string,
+    name: string,
+    description: string,
+    active: bool,
+}
+
+export struct Pair {
+    key: string,
+    value: string,
+}
+
+component RowView inherits Rectangle {
+    in property <Row> entry;
+    callback toggle(string, bool);
+    callback choose(string, string);
+    callback number(string, float);
+    callback text(string, string);
+    callback reset(string);
+    height: max(76px, info.preferred-height + 28px);
+    border-radius: 14px;
+    background: Palette.surface;
+    border-width: 1px;
+    border-color: root.entry.modified ? Palette.accent.with-alpha(60%) : Palette.frame;
+    info := VerticalLayout {
+        x: 20px;
+        y: 14px;
+        width: parent.width * 0.5;
+        height: self.preferred-height;
+        spacing: 3px;
+        alignment: start;
+        Text {
+            text: root.entry.label;
+            color: Palette.text;
+            font-size: 15px;
+            font-weight: 700;
+            overflow: elide;
+        }
+        Text {
+            text: root.entry.description;
+            color: Palette.text-dim;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+    }
+    // Control column.
+    Rectangle {
+        x: parent.width * 0.5 + 30px;
+        width: parent.width * 0.5 - 90px;
+        if root.entry.kind == 0: Toggle {
+            x: parent.width - self.width;
+            y: (parent.height - self.height) / 2;
+            checked: root.entry.on;
+            toggled(v) => { root.toggle(root.entry.path, v); }
+        }
+        if root.entry.kind == 1: Flickable {
+            y: (parent.height - 34px) / 2;
+            height: 34px;
+            content-width: chips.preferred-width;
+            chips := HorizontalLayout {
+                spacing: 6px;
+                alignment: end;
+                for c[i] in root.entry.choices: Chip {
+                    text: c;
+                    active: i == root.entry.chosen;
+                    clicked => { root.choose(root.entry.path, c); }
+                }
+            }
+        }
+        if root.entry.kind == 2: Stepper {
+            x: parent.width - self.width;
+            y: (parent.height - self.height) / 2;
+            width: min(parent.width, 320px);
+            value: root.entry.number;
+            minimum: root.entry.minimum;
+            maximum: root.entry.maximum;
+            step: root.entry.step;
+            decimals: root.entry.decimals;
+            changed(v) => { root.number(root.entry.path, v); }
+        }
+        if root.entry.kind == 3 || root.entry.kind == 5: Field {
+            y: (parent.height - self.height) / 2;
+            text: root.entry.text;
+            mono: root.entry.kind == 5;
+            placeholder: root.entry.kind == 5 ? "JSON, then Enter" : "Type, then Enter";
+            accepted(t) => { root.text(root.entry.path, t); }
+        }
+        if root.entry.kind == 4: HorizontalLayout {
+            y: (parent.height - 36px) / 2;
+            height: 36px;
+            spacing: 10px;
+            Swatch { fill: root.entry.swatch; selected: true; }
+            Field {
+                text: root.entry.text;
+                mono: true;
+                placeholder: "#rrggbb";
+                accepted(t) => { root.text(root.entry.path, t); }
+            }
+        }
+    }
+    if root.entry.modified: NeonButton {
+        x: parent.width - self.width - 14px;
+        y: (parent.height - self.height) / 2;
+        text: "↺";
+        clicked => { root.reset(root.entry.path); }
+    }
+}
+
+export component OptionsWindow inherits Window {
+    title: "Options";
+    background: Palette.background;
+    preferred-width: 1280px;
+    preferred-height: 760px;
+    min-width: 720px;
+    min-height: 480px;
+    default-font-family: Palette.font;
+
+    in property <bool> connected: true;
+    in property <string> status;
+    // Home pages.
+    in property <int> page;
+    in property <int> pages;
+    in property <bool> page-numbers: true;
+    in property <[ItemTile]> items;
+    // The open item ("" = home).
+    in property <string> item;
+    in property <string> item-title;
+    in property <string> item-hint;
+    in property <[Row]> rows;
+    // Extra panels.
+    in property <string> extra;
+    in property <[PackCard]> packs;
+    in property <[color]> accents;
+    in property <string> accent-text;
+    in property <[ModeCard]> modes;
+    in property <[Pair]> pairs;
+    in property <[string]> cues;
+    in property <[string]> actions;
+
+    callback open-item(string);
+    callback back();
+    callback flip(int);
+    callback toggle(string, bool);
+    callback choose(string, string);
+    callback number(string, float);
+    callback text(string, string);
+    callback reset(string);
+    callback pick-pack(string);
+    callback pick-accent(int);
+    callback pick-mode(string);
+    callback play-cue(string);
+    callback action(string);
+
+    property <length> pad: 40px;
+
+    // ── header ──
+    Text {
+        x: pad + 64px;
+        y: 22px;
+        text: root.item == "" ? "Options" : root.item-title;
+        color: Palette.text;
+        font-size: 30px;
+        font-weight: 800;
+        font-family: Palette.title-font;
+    }
+    if root.item != "": NeonButton {
+        x: parent.width - self.width - pad;
+        y: 26px;
+        text: "‹ Options";
+        clicked => { root.back(); }
+    }
+    if root.item == "" && root.page-numbers && root.pages > 1: Text {
+        x: parent.width - self.width - pad;
+        y: 32px;
+        text: (root.page + 1) + " / " + root.pages;
+        color: Palette.text-dim;
+        font-size: 18px;
+        font-weight: 600;
+    }
+
+    // ── home: 2×2 (or more) item tiles with page arrows ──
+    if root.item == "": Rectangle {
+        y: 90px;
+        height: parent.height - 90px - 40px;
+        property <int> n: root.items.length;
+        property <int> cols: n <= 1 ? 1 : 2;
+        property <int> rws: ceil(n / cols);
+        property <length> gap: 26px;
+        property <length> area-w: min(parent.width - 2 * pad - 160px, 960px);
+        property <length> area-h: self.height - 40px;
+        property <length> tw: (area-w - (cols - 1) * gap) / cols;
+        property <length> th: min((area-h - (rws - 1) * gap) / max(1, rws), tw * 0.56);
+        property <length> x0: (parent.width - (cols * tw + (cols - 1) * gap)) / 2;
+        property <length> y0: (self.height - (rws * th + (rws - 1) * gap)) / 2;
+        for it[i] in root.items: TileButton {
+            x: x0 + mod(i, cols) * (tw + gap);
+            y: y0 + floor(i / cols) * (th + gap);
+            width: tw;
+            height: th;
+            label: it.label;
+            glyph: it.glyph;
+            hint: it.hint;
+            clicked => { root.open-item(it.id); }
+        }
+        if root.pages > 1: NeonButton {
+            x: pad;
+            y: (parent.height - self.height) / 2;
+            text: "‹";
+            clicked => { root.flip(-1); }
+        }
+        if root.pages > 1: NeonButton {
+            x: parent.width - self.width - pad;
+            y: (parent.height - self.height) / 2;
+            text: "›";
+            clicked => { root.flip(1); }
+        }
+    }
+
+    // ── an item ──
+    if root.item != "": Flickable {
+        x: pad;
+        y: 84px;
+        width: parent.width - 2 * pad;
+        height: parent.height - 84px - 40px;
+        content-height: body.preferred-height + 24px;
+        body := VerticalLayout {
+            width: parent.width;
+            spacing: 12px;
+            alignment: start;
+            if root.item-hint != "": Text {
+                text: root.item-hint;
+                color: Palette.text-dim;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+
+            // Theme and icon packs.
+            if root.extra == "theme" || root.extra == "icons": Text {
+                text: root.extra == "theme" ? "Theme packs" : "Icon packs";
+                color: Palette.text;
+                font-size: 18px;
+                font-weight: 700;
+            }
+            if root.extra == "theme" || root.extra == "icons": Rectangle {
+                height: 120px;
+                Flickable {
+                    content-width: packrow.preferred-width;
+                    packrow := HorizontalLayout {
+                        spacing: 14px;
+                        alignment: start;
+                        for p in root.packs: Rectangle {
+                            width: 240px;
+                            height: 112px;
+                            border-radius: 16px;
+                            background: p.active ? Palette.accent.with-alpha(14%) : Palette.surface;
+                            border-width: p.active || pt.has-hover ? 2px : 1px;
+                            border-color: p.active || pt.has-hover ? Palette.accent : Palette.frame;
+                            VerticalLayout {
+                                padding: 14px;
+                                spacing: 6px;
+                                Text { text: p.name; color: Palette.text; font-size: 15px; font-weight: 700; overflow: elide; }
+                                Text { text: p.detail; color: Palette.text-dim; font-size: 11px; overflow: elide; }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    alignment: start;
+                                    for c in p.swatches: Rectangle {
+                                        width: 22px;
+                                        height: 22px;
+                                        border-radius: 11px;
+                                        background: c;
+                                        border-width: 1px;
+                                        border-color: Palette.frame;
+                                    }
+                                }
+                            }
+                            if p.active: Text {
+                                x: parent.width - 30px;
+                                y: 10px;
+                                text: "✓";
+                                color: Palette.accent;
+                                font-size: 16px;
+                                font-weight: 800;
+                            }
+                            pt := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.pick-pack(p.id); }
+                            }
+                        }
+                    }
+                }
+            }
+            if root.extra == "theme": Text {
+                text: "Accent colour";
+                color: Palette.text;
+                font-size: 18px;
+                font-weight: 700;
+            }
+            if root.extra == "theme": HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+                height: 40px;
+                for c[i] in root.accents: Swatch {
+                    fill: c;
+                    selected: false;
+                    clicked => { root.pick-accent(i); }
+                }
+                NeonButton {
+                    text: "Theme default";
+                    clicked => { root.pick-accent(-1); }
+                }
+                Text {
+                    text: root.accent-text;
+                    color: Palette.text-dim;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Modes.
+            if root.extra == "modes": VerticalLayout {
+                spacing: 10px;
+                for m in root.modes: Rectangle {
+                    height: 70px;
+                    border-radius: 14px;
+                    background: m.active ? Palette.accent.with-alpha(14%) : Palette.surface;
+                    border-width: m.active || mt.has-hover ? 2px : 1px;
+                    border-color: m.active || mt.has-hover ? Palette.accent : Palette.frame;
+                    Text { x: 20px; y: 12px; text: m.name; color: Palette.text; font-size: 16px; font-weight: 700; }
+                    Text { x: 20px; y: 36px; width: parent.width - 80px; text: m.description; color: Palette.text-dim; font-size: 12px; overflow: elide; }
+                    if m.active: Text { x: parent.width - 36px; y: 22px; text: "✓"; color: Palette.accent; font-size: 18px; font-weight: 800; }
+                    mt := TouchArea { mouse-cursor: pointer; clicked => { root.pick-mode(m.id); } }
+                }
+            }
+
+            // Sound tests.
+            if root.extra == "sounds": Text { text: "Try the cues"; color: Palette.text; font-size: 18px; font-weight: 700; }
+            if root.extra == "sounds": Flickable {
+                height: 40px;
+                content-width: cuerow.preferred-width;
+                cuerow := HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    for c in root.cues: Chip { text: "▶ " + c; clicked => { root.play-cue(c); } }
+                }
+            }
+
+            // Key/value lists (hotkeys, system information).
+            if root.extra == "hotkeys" || root.extra == "system": VerticalLayout {
+                spacing: 6px;
+                for kv in root.pairs: Rectangle {
+                    height: 40px;
+                    border-radius: 10px;
+                    background: Palette.surface;
+                    Text { x: 16px; width: parent.width * 0.35; height: parent.height; vertical-alignment: center; text: kv.key; color: Palette.accent-alt; font-family: Palette.mono-font; font-size: 13px; overflow: elide; }
+                    Text { x: parent.width * 0.38; width: parent.width * 0.6; height: parent.height; vertical-alignment: center; text: kv.value; color: Palette.text; font-size: 13px; overflow: elide; }
+                }
+            }
+            if root.actions.length > 0: HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                height: 34px;
+                for a in root.actions: NeonButton {
+                    text: a;
+                    danger: a == "Leave session";
+                    clicked => { root.action(a); }
+                }
+            }
+
+            if root.rows.length > 0 && root.extra != "": Text {
+                text: "Settings";
+                color: Palette.text;
+                font-size: 18px;
+                font-weight: 700;
+            }
+            for r in root.rows: RowView {
+                entry: r;
+                toggle(p, v) => { root.toggle(p, v); }
+                choose(p, v) => { root.choose(p, v); }
+                number(p, v) => { root.number(p, v); }
+                text(p, v) => { root.text(p, v); }
+                reset(p) => { root.reset(p); }
+            }
+        }
+    }
+
+    // ── status line ──
+    Rectangle {
+        y: parent.height - self.height;
+        height: 34px;
+        background: Palette.surface;
+        Text {
+            x: pad;
+            height: parent.height;
+            vertical-alignment: center;
+            width: parent.width - 2 * pad;
+            text: !root.connected ? "Not connected to neontvd — retrying…" : root.status;
+            color: !root.connected ? Palette.warning : Palette.text-dim;
+            font-size: 12px;
+            overflow: elide;
+        }
+    }
+}

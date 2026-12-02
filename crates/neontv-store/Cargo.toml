@@ -20,6 +20,7 @@ path = "src/main.rs"
 neontv-ipc.workspace = true
 neontv-config.workspace = true
 neontv-assets.workspace = true
+neontv-ui.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 serde.workspace = true

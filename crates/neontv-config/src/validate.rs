@@ -22,6 +22,8 @@ pub const MODIFIERS: &[&str] =
 
 struct Checker {
     issues: Vec<Issue>,
+    /// Numeric limits seen while checking (for `config.keys`).
+    limits: Vec<(String, Option<f64>, Option<f64>)>,
 }
 
 impl Checker {
@@ -30,12 +32,14 @@ impl Checker {
     }
 
     fn range(&mut self, path: &str, v: f64, lo: f64, hi: f64) {
+        self.limits.push((path.to_owned(), Some(lo), Some(hi)));
         if !(lo..=hi).contains(&v) || v.is_nan() {
             self.fail(path, format!("must be between {lo} and {hi} (got {v})"));
         }
     }
 
     fn at_least(&mut self, path: &str, v: f64, lo: f64) {
+        self.limits.push((path.to_owned(), Some(lo), None));
         if v < lo || v.is_nan() {
             self.fail(path, format!("must be at least {lo} (got {v})"));
         }
@@ -45,6 +49,8 @@ impl Checker {
         if f.family.trim().is_empty() {
             self.fail(format!("{path}.family"), "must not be empty");
         }
+        self.limits.push((format!("{path}.size"), Some(0.0), Some(512.0)));
+        self.limits.push((format!("{path}.weight"), Some(1.0), Some(1000.0)));
         if f.size <= 0.0 || f.size > 512.0 {
             self.fail(format!("{path}.size"), format!("must be in (0, 512] (got {})", f.size));
         }
@@ -91,7 +97,22 @@ pub fn check_hotkey(key: &str) -> Result<(), String> {
 
 /// Validate a deserialized configuration.
 pub fn validate(c: &Config) -> Vec<Issue> {
-    let mut k = Checker { issues: Vec::new() };
+    check(c).issues
+}
+
+/// Numeric limits of keys: path → (minimum, maximum). Paths inside lists
+/// and maps are not included.
+pub fn limits() -> std::collections::HashMap<String, (Option<f64>, Option<f64>)> {
+    check(&Config::default())
+        .limits
+        .into_iter()
+        .filter(|(p, _, _)| !p.contains('['))
+        .map(|(p, lo, hi)| (p, (lo, hi)))
+        .collect()
+}
+
+fn check(c: &Config) -> Checker {
+    let mut k = Checker { issues: Vec::new(), limits: Vec::new() };
 
     // general
     if !c.modes.contains_key(&c.general.mode) {
@@ -330,7 +351,7 @@ pub fn validate(c: &Config) -> Vec<Issue> {
         }
     }
 
-    k.issues
+    k
 }
 
 fn mode_list(c: &Config) -> String {

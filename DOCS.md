@@ -354,9 +354,9 @@ Outputs, aspect ratio, safe area and scaling.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `display.aspect` | enum | `"16:9"` | Aspect ratio of the safe area that the grid and channels are laid out in. Values: `16:9` (16:9 safe area), `4:3` (4:3 safe area, pillar-boxed on wide outputs), `native` (Use the whole output). |
-| `display.safe_area_margin` | float | `0.0` | Fraction of each edge reserved as overscan margin (0–0.2). |
-| `display.default_scale` | float | `1.0` | Scale used by outputs whose `scale` is 0. |
-| `display.vrr` | enum | `"auto"` | Variable refresh rate policy. |
+| `display.safe_area_margin` | float | `0.0` | Fraction of each edge reserved as overscan margin (0–0.2). Range 0–0.2. |
+| `display.default_scale` | float | `1.0` | Scale used by outputs whose `scale` is 0. Range 0.25–8. |
+| `display.vrr` | enum | `"auto"` | Variable refresh rate policy. Values: `off`, `on`, `auto` (Only while a channel is in focus mode). |
 | `display.outputs` | map of table | `{}` | Per-output overrides keyed by connector name. |
 | **`display.outputs.<name>`** | table | | Per-output settings, keyed by connector name (`DP-1`, `HDMI-A-1`, `eDP-1`). |
 | `display.outputs.<name>.enabled` | boolean | `true` | Whether the output is used. |
@@ -373,7 +373,7 @@ Compositor rendering behaviour.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `render.backend` | enum | `"auto"` | Renderer implementation. |
+| `render.backend` | enum | `"auto"` | Renderer implementation. Values: `gles`, `pixman`, `auto` (GLES when available, otherwise pixman). |
 | `render.vsync` | boolean | `true` | Wait for vblank before presenting. |
 | `render.max_fps` | integer | `0` | Frame-rate cap for shell animations; 0 follows the refresh rate. |
 | `render.damage_tracking` | boolean | `true` | Only repaint damaged regions. |
@@ -390,24 +390,24 @@ Theme pack selection and live overrides.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `theme.pack` | string | `"neon-default"` | Theme pack name (a directory under one of the theme search paths). Hot-swapped live. |
-| `theme.variant` | enum | `"dark"` | Light/dark preference. |
+| `theme.variant` | enum | `"dark"` | Light/dark preference. Values: `dark`, `light`, `auto` (Follow the theme pack's preference). |
 | `theme.overrides` | map of color | `{}` | Palette token overrides applied on top of the pack (`accent`, `background`, `surface`, `text`, …). |
 | **`theme.frame`** | table | | Channel frame borders. |
 | `theme.frame.style` | string | `"theme"` | Channel frame artwork: `theme` (the pack's frame image, drawn from `width`/`radius` when it has none), `plain` (always drawn) or `none`. |
-| `theme.frame.width` | float | `2.0` | Border width in logical pixels. |
-| `theme.frame.radius` | float | `14.0` | Corner radius in logical pixels. |
+| `theme.frame.width` | float | `2.0` | Border width in logical pixels. At least 0. |
+| `theme.frame.radius` | float | `14.0` | Corner radius in logical pixels. At least 0. |
 | `theme.frame.glow_radius` | float | `12.0` | Radius of the outer glow in logical pixels. |
-| `theme.frame.glow_intensity` | float | `0.6` | Strength of the outer glow (0–1). |
+| `theme.frame.glow_intensity` | float | `0.6` | Strength of the outer glow (0–1). Range 0–1. |
 | `theme.frame.inner_shadow` | boolean | `true` | Draw a soft inner shadow over previews. |
 | **`theme.background`** | table | | Grid background. |
-| `theme.background.kind` | enum | `"theme"` | Background source. |
+| `theme.background.kind` | enum | `"theme"` | Background source. Values: `color`, `image`, `theme` (The theme pack's background (image, sprite animation or shader)), `shader` (A GLSL fragment shader file). |
 | `theme.background.color` | color | `"#07060d"` | Colour used when `kind = "color"` (and behind transparent images). |
 | `theme.background.image` | string | `""` | Image path for `kind = "image"`. |
 | `theme.background.shader` | string | `""` | Fragment shader path for `kind = "shader"`. |
 | `theme.background.fit` | enum | `"cover"` | How images are fitted to the output. Values: `cover`, `contain`, `stretch`, `center`, `tile`. |
 | `theme.background.animate` | boolean | `true` | Animate theme backgrounds and shaders. |
-| `theme.background.speed` | float | `1.0` | Animation speed multiplier. |
-| `theme.dim_unfocused` | float | `0.0` | Darken tiles that are not hovered (0–1). |
+| `theme.background.speed` | float | `1.0` | Animation speed multiplier. At least 0. |
+| `theme.dim_unfocused` | float | `0.0` | Darken tiles that are not hovered (0–1). Range 0–1. |
 | **`theme.blur`** | table | | Background blur behind overlays. |
 | `theme.blur.enabled` | boolean | `false` | Blur what is behind overlays. |
 | `theme.blur.radius` | integer | `8` | Blur radius in logical pixels. |
@@ -422,7 +422,7 @@ The channel grid: geometry, motion, previews and corner buttons.
 | `grid.columns` | integer | `4` | Tiles per row. |
 | `grid.rows` | integer | `3` | Rows per page. |
 | `grid.tile_aspect` | string | `"16:9"` | Tile aspect ratio as `W:H`. |
-| `grid.gap` | float | `18.0` | Space between tiles in logical pixels. |
+| `grid.gap` | float | `18.0` | Space between tiles in logical pixels. At least 0. |
 | **`grid.margin`** | table | | Margin between the safe area and the grid. |
 | `grid.margin.top` | float | `48.0` |  |
 | `grid.margin.right` | float | `64.0` |  |
@@ -431,12 +431,12 @@ The channel grid: geometry, motion, previews and corner buttons.
 | `grid.page_wrap` | boolean | `true` | Paging past the last page wraps to the first. |
 | `grid.page_arrows` | boolean | `true` | Show the left/right page arrows. |
 | `grid.page_indicator` | boolean | `true` | Show page dots. |
-| `grid.hover_scale` | float | `1.06` | Scale of a hovered tile. |
+| `grid.hover_scale` | float | `1.06` | Scale of a hovered tile. Range 0.5–2. |
 | `grid.hover_lift` | float | `4.0` | Upward lift of a hovered tile in logical pixels. |
 | `grid.wobble` | boolean | `true` | Hovered tiles wobble gently (uses the `tile_hover` transition). |
 | `grid.live_previews` | boolean | `true` | Render live window thumbnails inside tiles. |
 | `grid.thumbnail_fps` | integer | `15` | Thumbnail refresh rate cap. |
-| `grid.thumbnail_scale` | float | `1.0` | Thumbnail resolution relative to the tile size (0.25–2). |
+| `grid.thumbnail_scale` | float | `1.0` | Thumbnail resolution relative to the tile size (0.25–2). Range 0.25–2. |
 | `grid.empty_slot` | enum | `"frame"` | How unused slots look. Values: `frame` (Draw an empty frame), `dim` (Draw a faint placeholder), `hidden` (Draw nothing). |
 | `grid.labels` | enum | `"hover"` | When tile titles are shown. Values: `hover`, `always`, `never`. |
 | `grid.label_position` | enum | `"inside"` | Where tile titles are drawn. Values: `inside`, `below`. |
@@ -459,7 +459,7 @@ The channel grid: geometry, motion, previews and corner buttons.
 | `grid.clock.date_format` | string | `"%a %d/%m"` | Date format (strftime); empty hides the date. |
 | `grid.clock.blink_separator` | boolean | `true` | Blink the time separator every second. |
 | **`grid.clock.placement`** | table | | Placement of the clock. |
-| `grid.clock.placement.anchor` | enum | `"bottom"` | Anchor point on the output. |
+| `grid.clock.placement.anchor` | enum | `"bottom"` | Anchor point on the output. Values: `center`, `top`, `bottom`, `left`, `right`, `top_left`, `top_right`, `bottom_left`, `bottom_right`, `pointer` (Follow the pointer). |
 | `grid.clock.placement.offset_x` | float | `0.0` | Horizontal offset from the anchor in logical pixels. |
 | `grid.clock.placement.offset_y` | float | `-28.0` | Vertical offset from the anchor in logical pixels. |
 | `grid.clock.placement.output` | string | `"focused"` | Output to show on: `focused`, `primary`, `all` or a connector name such as `DP-1`. |
@@ -479,7 +479,7 @@ Which channels exist and how windows are assigned to them.
 | `channels.pinned[].app_id` | string | `""` | Wayland `app_id` (or X11 class) whose windows belong to this channel. |
 | `channels.pinned[].icon` | string | `""` | Icon name. |
 | `channels.pinned[].banner` | string | `""` | Banner image or animated banner (relative to the theme or absolute). |
-| `channels.pinned[].preview` | enum | `"live"` | What the tile shows. |
+| `channels.pinned[].preview` | enum | `"live"` | What the tile shows. Values: `icon`, `banner`, `live` (Live thumbnail of the channel's window, falling back to the banner), `monitor` (Live CPU/memory graphs), `visualizer` (Live audio spectrum). |
 | `channels.pinned[].page` | integer | `0` | Page index (0-based). |
 | `channels.pinned[].slot` | integer (optional) |  | Slot on the page (0-based, row-major). Omit to take the first free slot. |
 | `channels.auto_assign_windows` | boolean | `true` | Give windows that match no pinned channel a channel of their own. |
@@ -497,7 +497,7 @@ Focus mode: a channel opened full screen.
 | `focus.zoom_from_tile` | boolean | `true` | Zoom the tile out to full screen when opening a channel. |
 | `focus.back_button` | boolean | `true` | Show a "back to grid" button in focus mode. |
 | **`focus.back_button_placement`** | table | | Placement of the back button. |
-| `focus.back_button_placement.anchor` | enum | `"top_left"` | Anchor point on the output. |
+| `focus.back_button_placement.anchor` | enum | `"top_left"` | Anchor point on the output. Values: `center`, `top`, `bottom`, `left`, `right`, `top_left`, `top_right`, `bottom_left`, `bottom_right`, `pointer` (Follow the pointer). |
 | `focus.back_button_placement.offset_x` | float | `24.0` | Horizontal offset from the anchor in logical pixels. |
 | `focus.back_button_placement.offset_y` | float | `24.0` | Vertical offset from the anchor in logical pixels. |
 | `focus.back_button_placement.output` | string | `"focused"` | Output to show on: `focused`, `primary`, `all` or a connector name such as `DP-1`. |
@@ -513,10 +513,10 @@ How application windows are presented.
 | `windows.default_presentation` | enum | `"focus"` | Presentation for new top-level windows. Values: `focus` (Full screen inside its channel), `overlay` (Floating over the focused channel or grid), `grid` (Kept as a tile only; never auto-focused). |
 | `windows.dialogs_as_overlay` | boolean | `true` | Show dialogs and transient windows as overlays. |
 | **`windows.overlay`** | table | | Overlay size and dimming. |
-| `windows.overlay.width` | float | `0.72` | Overlay width as a fraction of the safe area. |
-| `windows.overlay.height` | float | `0.72` | Overlay height as a fraction of the safe area. |
-| `windows.overlay.dim` | float | `0.45` | Darkening applied behind overlays (0–1). |
-| `windows.decorations` | enum | `"server"` | Who draws window decorations. |
+| `windows.overlay.width` | float | `0.72` | Overlay width as a fraction of the safe area. Range 0.1–1. |
+| `windows.overlay.height` | float | `0.72` | Overlay height as a fraction of the safe area. Range 0.1–1. |
+| `windows.overlay.dim` | float | `0.45` | Darkening applied behind overlays (0–1). Range 0–1. |
+| `windows.decorations` | enum | `"server"` | Who draws window decorations. Values: `none`, `server` (NeonTV draws frames (channel style)), `client` (Applications draw their own). |
 | `windows.rules` | array of table | `[]` | Window rules, evaluated in order. |
 | **`windows.rules[]`** | table | | Per-window rule; the first matching rule wins. |
 | `windows.rules[].app_id` | string | `""` | Glob on the Wayland `app_id` / X11 class; empty matches any. |
@@ -532,7 +532,7 @@ Animation curves and per-transition timing.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `animation.enabled` | boolean | `true` | Master switch for all animations. |
-| `animation.speed` | float | `1.0` | Global speed multiplier (2 = twice as fast). |
+| `animation.speed` | float | `1.0` | Global speed multiplier (2 = twice as fast). Range 0.05–20. |
 | `animation.curves` | map of table (by `kind`) | *(see `config get --layer defaults`)* | Named easing curves referenced by transitions. |
 | **`animation.transitions`** | table | | Per-transition timing. |
 | **`animation.transitions.tile_hover`** | table | | Tile under the pointer grows and wobbles. |
@@ -605,7 +605,7 @@ Pointer appearance and gamepad pointer control.
 | `cursor.theme` | string | `"neon"` | Cursor theme name; `neon` is the built-in pointer. |
 | `cursor.size` | integer | `32` | Cursor size in logical pixels. |
 | `cursor.tilt` | boolean | `true` | Tilt the pointer in the direction of motion. |
-| `cursor.tilt_max_deg` | float | `18.0` | Maximum tilt angle in degrees. |
+| `cursor.tilt_max_deg` | float | `18.0` | Maximum tilt angle in degrees. Range 0–90. |
 | `cursor.trail` | boolean | `false` | Draw a fading trail. |
 | `cursor.trail_length` | integer | `6` | Trail length in samples. |
 | `cursor.hide_after_ms` | integer | `0` | Hide the pointer after this many idle milliseconds; 0 never hides. |
@@ -614,8 +614,8 @@ Pointer appearance and gamepad pointer control.
 | `cursor.gamepad.device` | string | `"auto"` | `auto` (first connected pad) or a device name substring. |
 | `cursor.gamepad.stick` | enum | `"left"` | Stick that moves the pointer. Values: `left`, `right`. |
 | `cursor.gamepad.speed` | float | `1400.0` | Pointer speed at full deflection, logical pixels per second. |
-| `cursor.gamepad.acceleration` | float | `2.0` | Response curve exponent (1 = linear). |
-| `cursor.gamepad.deadzone` | float | `0.15` | Ignored stick deflection (0–0.9). |
+| `cursor.gamepad.acceleration` | float | `2.0` | Response curve exponent (1 = linear). At least 0.1. |
+| `cursor.gamepad.deadzone` | float | `0.15` | Ignored stick deflection (0–0.9). Range 0–0.9. |
 | `cursor.gamepad.scroll_stick` | enum | `"right"` | Stick that scrolls. Values: `left`, `right`. |
 | `cursor.gamepad.buttons` | map of string | *(see `config get --layer defaults`)* | Button → action. Buttons: `south`, `east`, `west`, `north`, `start`, `select`, `mode`, `left_bumper`, `right_bumper`, `left_trigger`, `right_trigger`, `left_thumb`, `right_thumb`, `dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`. Actions: `click`, `secondary_click`, `middle_click`, `back`, `home`, `page_prev`, `page_next`, `up`, `down`, `left`, `right`, `activate`, `mode_cycle`, or `call:<ipc.method>`. |
 
@@ -636,7 +636,7 @@ Keyboard, mouse, touchpad and touch devices.
 | `input.keyboard.numlock` | boolean | `true` | Enable Num Lock at start-up. |
 | **`input.pointer`** | table | | Mouse settings. |
 | `input.pointer.accel_profile` | enum | `"adaptive"` | libinput acceleration profile. Values: `flat`, `adaptive`. |
-| `input.pointer.speed` | float | `0.0` | Pointer speed (-1 to 1). |
+| `input.pointer.speed` | float | `0.0` | Pointer speed (-1 to 1). Range -1–1. |
 | `input.pointer.natural_scroll` | boolean | `false` | Reverse scroll direction. |
 | `input.pointer.left_handed` | boolean | `false` | Swap primary and secondary buttons. |
 | `input.pointer.scroll_factor` | float | `1.0` | Scroll distance multiplier. |
@@ -645,7 +645,7 @@ Keyboard, mouse, touchpad and touch devices.
 | `input.touchpad.natural_scroll` | boolean | `true` | Reverse scroll direction. |
 | `input.touchpad.disable_while_typing` | boolean | `true` | Ignore the touchpad while typing. |
 | `input.touchpad.scroll_method` | enum | `"two_finger"` | Scroll method. Values: `two_finger`, `edge`, `none`. |
-| `input.touchpad.speed` | float | `0.0` | Pointer speed (-1 to 1). |
+| `input.touchpad.speed` | float | `0.0` | Pointer speed (-1 to 1). Range -1–1. |
 | **`input.touch`** | table | | Touchscreen settings. |
 | `input.touch.enabled` | boolean | `true` | Accept touchscreen input. |
 | `input.touch.output` | string | `""` | Output the touchscreen maps to; empty picks the built-in panel. |
@@ -677,13 +677,13 @@ Sound effects and background music.
 | `audio.output_device` | string | `"default"` | Output device for shell sounds: `default` or part of an ALSA device name (PipeWire and PulseAudio sinks appear through their ALSA plugins). |
 | **`audio.sfx`** | table | | Sound effects. |
 | `audio.sfx.enabled` | boolean | `true` | Play interface sound effects. |
-| `audio.sfx.volume` | float | `0.7` | Effects volume (0–1). |
+| `audio.sfx.volume` | float | `0.7` | Effects volume (0–1). Range 0–1. |
 | `audio.sfx.pack` | string | `"theme"` | Sound pack: `theme` uses the theme pack's sounds, or a pack name. |
 | `audio.sfx.cues` | map of string | `{}` | Per-cue file overrides: cue name (`tile_hover`, `tile_select`, `back`, `page_flip`, `error`, `startup`, `install_done`, …) → audio file. |
-| `audio.sfx.pitch_variation` | float | `0.04` | Random pitch variation applied to repeated cues (0–0.5). |
+| `audio.sfx.pitch_variation` | float | `0.04` | Random pitch variation applied to repeated cues (0–0.5). Range 0–0.5. |
 | **`audio.bgm`** | table | | Background music. |
 | `audio.bgm.enabled` | boolean | `true` | Play background music on shell surfaces. |
-| `audio.bgm.volume` | float | `0.35` | Music volume (0–1). |
+| `audio.bgm.volume` | float | `0.35` | Music volume (0–1). Range 0–1. |
 | `audio.bgm.tracks` | map of string | `{}` | Per-scene track overrides: `grid`, `store`, `settings`, `files` → audio file. Unset scenes use the theme's. |
 | `audio.bgm.fade_ms` | integer | `800` | Cross-fade time between tracks in milliseconds. |
 | `audio.bgm.duck_in_channels` | boolean | `true` | Fade the music out while a channel is in focus mode. |
@@ -702,41 +702,41 @@ Typography.
 |---|---|---|---|
 | **`fonts.ui`** | table | | Body text in menus and the store. |
 | `fonts.ui.family` | string | `"theme"` | Family name, or a comma-separated fallback list (`"Inter, Noto Sans"`). `theme` uses the theme pack's font. |
-| `fonts.ui.size` | float | `11.0` | Size in points. |
-| `fonts.ui.weight` | integer | `400` | Weight from 1 to 1000 (400 regular, 700 bold). |
+| `fonts.ui.size` | float | `11.0` | Size in points. Range 0–512. |
+| `fonts.ui.weight` | integer | `400` | Weight from 1 to 1000 (400 regular, 700 bold). Range 1–1000. |
 | `fonts.ui.style` | enum | `"normal"` | Slant. Values: `normal`, `italic`, `oblique`. |
 | `fonts.ui.letter_spacing` | float | `0.0` | Extra letter spacing in ems. |
-| `fonts.ui.line_height` | float | `1.25` | Line height as a multiple of the font size. |
+| `fonts.ui.line_height` | float | `1.25` | Line height as a multiple of the font size. At least 0.5. |
 | `fonts.ui.features` | array of string | `[]` | OpenType feature toggles such as `"tnum"` or `"-liga"`. |
 | **`fonts.title`** | table | | Headings and channel titles in focus mode. |
 | `fonts.title.family` | string | `"theme"` | Family name, or a comma-separated fallback list (`"Inter, Noto Sans"`). `theme` uses the theme pack's font. |
-| `fonts.title.size` | float | `20.0` | Size in points. |
-| `fonts.title.weight` | integer | `700` | Weight from 1 to 1000 (400 regular, 700 bold). |
+| `fonts.title.size` | float | `20.0` | Size in points. Range 0–512. |
+| `fonts.title.weight` | integer | `700` | Weight from 1 to 1000 (400 regular, 700 bold). Range 1–1000. |
 | `fonts.title.style` | enum | `"normal"` | Slant. Values: `normal`, `italic`, `oblique`. |
 | `fonts.title.letter_spacing` | float | `0.0` | Extra letter spacing in ems. |
-| `fonts.title.line_height` | float | `1.25` | Line height as a multiple of the font size. |
+| `fonts.title.line_height` | float | `1.25` | Line height as a multiple of the font size. At least 0.5. |
 | `fonts.title.features` | array of string | `[]` | OpenType feature toggles such as `"tnum"` or `"-liga"`. |
 | **`fonts.label`** | table | | Tile labels and corner-button captions. |
 | `fonts.label.family` | string | `"theme"` | Family name, or a comma-separated fallback list (`"Inter, Noto Sans"`). `theme` uses the theme pack's font. |
-| `fonts.label.size` | float | `13.0` | Size in points. |
-| `fonts.label.weight` | integer | `600` | Weight from 1 to 1000 (400 regular, 700 bold). |
+| `fonts.label.size` | float | `13.0` | Size in points. Range 0–512. |
+| `fonts.label.weight` | integer | `600` | Weight from 1 to 1000 (400 regular, 700 bold). Range 1–1000. |
 | `fonts.label.style` | enum | `"normal"` | Slant. Values: `normal`, `italic`, `oblique`. |
 | `fonts.label.letter_spacing` | float | `0.0` | Extra letter spacing in ems. |
-| `fonts.label.line_height` | float | `1.25` | Line height as a multiple of the font size. |
+| `fonts.label.line_height` | float | `1.25` | Line height as a multiple of the font size. At least 0.5. |
 | `fonts.label.features` | array of string | `[]` | OpenType feature toggles such as `"tnum"` or `"-liga"`. |
 | **`fonts.mono`** | table | | Monospace text (Bare Bones overlay, logs, telemetry). |
 | `fonts.mono.family` | string | `"monospace"` | Family name, or a comma-separated fallback list (`"Inter, Noto Sans"`). `theme` uses the theme pack's font. |
-| `fonts.mono.size` | float | `10.5` | Size in points. |
-| `fonts.mono.weight` | integer | `400` | Weight from 1 to 1000 (400 regular, 700 bold). |
+| `fonts.mono.size` | float | `10.5` | Size in points. Range 0–512. |
+| `fonts.mono.weight` | integer | `400` | Weight from 1 to 1000 (400 regular, 700 bold). Range 1–1000. |
 | `fonts.mono.style` | enum | `"normal"` | Slant. Values: `normal`, `italic`, `oblique`. |
 | `fonts.mono.letter_spacing` | float | `0.0` | Extra letter spacing in ems. |
-| `fonts.mono.line_height` | float | `1.25` | Line height as a multiple of the font size. |
+| `fonts.mono.line_height` | float | `1.25` | Line height as a multiple of the font size. At least 0.5. |
 | `fonts.mono.features` | array of string | `[]` | OpenType feature toggles such as `"tnum"` or `"-liga"`. |
 | **`fonts.rendering`** | table | | Rasterisation options. |
 | `fonts.rendering.antialias` | enum | `"grayscale"` | Anti-aliasing method. Values: `none`, `grayscale`, `subpixel`. |
 | `fonts.rendering.hinting` | enum | `"slight"` | Hinting strength. Values: `none`, `slight`, `medium`, `full`. |
 | `fonts.rendering.subpixel_order` | enum | `"rgb"` | Subpixel layout for subpixel anti-aliasing. Values: `rgb`, `bgr`, `vrgb`, `vbgr`. |
-| `fonts.rendering.gamma` | float | `1.0` | Gamma applied to glyph coverage. |
+| `fonts.rendering.gamma` | float | `1.0` | Gamma applied to glyph coverage. Range 0.1–5. |
 
 #### `[icons]`
 
@@ -773,7 +773,7 @@ The Homebrew Store package engine.
 | `store.log_lines` | integer | `2000` | Log lines kept per job for the details popup. |
 | **`store.aur`** | table | | AUR settings. |
 | `store.aur.enabled` | boolean | `true` | Show AUR packages in the store. |
-| `store.aur.helper` | enum | `"auto"` | Helper used to build and install AUR packages. |
+| `store.aur.helper` | enum | `"auto"` | Helper used to build and install AUR packages. Values: `paru`, `yay`, `auto` (`paru` if installed, else `yay`), `none` (Search only; installs are refused). |
 | `store.aur.rpc_url` | string | `"https://aur.archlinux.org/rpc/v5"` | AUR RPC v5 endpoint. |
 | `store.aur.cgit_url` | string | `"https://aur.archlinux.org/cgit/aur.git"` | cgit base used to fetch PKGBUILDs for review. |
 | `store.aur.require_review` | boolean | `true` | Refuse AUR installs unless the caller confirms it showed the PKGBUILD (`"reviewed": true`). |
@@ -806,7 +806,7 @@ Live system telemetry (Advanced and Expert modes).
 | `telemetry.ipc_monitor` | boolean | `false` | Show the live IPC monitor panel. |
 | `telemetry.temperature_unit` | enum | `"celsius"` | Temperature unit. Values: `celsius`, `fahrenheit`. |
 | **`telemetry.placement`** | table | | Placement of the telemetry panel. |
-| `telemetry.placement.anchor` | enum | `"top_right"` | Anchor point on the output. |
+| `telemetry.placement.anchor` | enum | `"top_right"` | Anchor point on the output. Values: `center`, `top`, `bottom`, `left`, `right`, `top_left`, `top_right`, `bottom_left`, `bottom_right`, `pointer` (Follow the pointer). |
 | `telemetry.placement.offset_x` | float | `-24.0` | Horizontal offset from the anchor in logical pixels. |
 | `telemetry.placement.offset_y` | float | `24.0` | Vertical offset from the anchor in logical pixels. |
 | `telemetry.placement.output` | string | `"focused"` | Output to show on: `focused`, `primary`, `all` or a connector name such as `DP-1`. |
@@ -819,7 +819,7 @@ The Bare Bones TTY overlay.
 |---|---|---|---|
 | `barebones.position` | enum | `"bottom"` | Where the TTY overlay sits. Values: `top`, `bottom`, `full`. |
 | `barebones.lines` | integer | `12` | Visible lines (ignored when `position = "full"`). |
-| `barebones.opacity` | float | `0.85` | Overlay background opacity (0–1). |
+| `barebones.opacity` | float | `0.85` | Overlay background opacity (0–1). Range 0–1. |
 | `barebones.show_ipc_traffic` | boolean | `true` | Echo IPC traffic into the overlay. |
 | `barebones.prompt` | string | `"neontv> "` | Prompt for typed IPC commands. |
 | `barebones.outline_width` | float | `1.0` | Width of the window outlines drawn in this mode. |

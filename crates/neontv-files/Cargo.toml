@@ -1,0 +1,43 @@
+[package]
+name = "neontv-files"
+description = "NeonTV Storage channel: a file manager with the trash, archives and drives"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.95"  # Slint 1.19
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lib]
+name = "neontv_files"
+path = "src/lib.rs"
+
+[[bin]]
+name = "neontv-files"
+path = "src/main.rs"
+
+[dependencies]
+neontv-ipc.workspace = true
+neontv-config.workspace = true
+neontv-assets = { workspace = true, features = ["render"] }
+neontv-ui.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+flate2.workspace = true
+libc.workspace = true
+lzma-rust2 = "0.16"
+serde.workspace = true
+serde_json.workspace = true
+tar.workspace = true
+tracing.workspace = true
+zip = { version = "9", default-features = false, features = ["deflate-flate2", "xz", "zstd"] }
+zstd.workspace = true
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit-wayland", "renderer-femtovg", "renderer-software", "accessibility"] }
+
+[dev-dependencies]
+neontv-daemon.workspace = true
+png.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,338 @@
+// Shared NeonTV UI components for the Slint channel apps (Homebrew Store,
+// Options, Storage). Colours and fonts come from the active theme pack
+// through the `Palette` global, which neontv-ui's Rust side keeps current.
+
+export global Palette {
+    in-out property <color> background: #07060d;
+    in-out property <color> surface: #12101c;
+    in-out property <color> surface-alt: #1b1830;
+    in-out property <color> text: #f2ecff;
+    in-out property <color> text-dim: #9c94b8;
+    in-out property <color> accent: #ff2bd6;
+    in-out property <color> accent-alt: #00e5ff;
+    in-out property <color> frame: #3a3360;
+    in-out property <color> glow: #ff2bd6;
+    in-out property <color> button: #16132a;
+    in-out property <color> success: #39ff14;
+    in-out property <color> warning: #ffb020;
+    in-out property <color> urgent: #ff3860;
+    in-out property <color> progress: #00e5ff;
+    in-out property <color> progress-track: #2a2545;
+    in-out property <color> selection: #ff2bd655;
+    in-out property <string> font: "Inter";
+    in-out property <string> title-font: "Inter";
+    in-out property <string> mono-font: "DejaVu Sans Mono";
+}
+
+export component NeonButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: label.preferred-width + 28px;
+    height: 34px;
+    border-radius: self.height / 2;
+    background: !enabled ? Palette.surface-alt
+        : primary ? (touch.has-hover ? Palette.accent.brighter(15%) : Palette.accent)
+        : (touch.has-hover ? Palette.surface-alt.brighter(30%) : Palette.button);
+    border-width: primary ? 0 : 1.5px;
+    border-color: danger ? Palette.urgent : (touch.has-hover ? Palette.accent : Palette.frame);
+    drop-shadow-blur: primary && touch.has-hover ? 14px : 0;
+    drop-shadow-color: Palette.glow.with-alpha(60%);
+    animate background, border-color { duration: 120ms; }
+    label := Text {
+        text: root.text;
+        color: !root.enabled ? Palette.text-dim : root.primary ? Palette.background : root.danger ? Palette.urgent : Palette.text;
+        font-weight: 600;
+        font-size: 13px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    in property <int> badge: 0;
+    callback clicked();
+    height: 34px;
+    min-width: label.preferred-width + (badge > 0 ? 52px : 30px);
+    border-radius: 17px;
+    background: active ? Palette.accent.with-alpha(18%) : (touch.has-hover ? Palette.surface-alt : transparent);
+    border-width: 1.5px;
+    border-color: active ? Palette.accent : (touch.has-hover ? Palette.frame.brighter(30%) : Palette.frame);
+    animate background, border-color { duration: 120ms; }
+    HorizontalLayout {
+        padding-left: 15px;
+        padding-right: 15px;
+        spacing: 8px;
+        label := Text {
+            text: root.text;
+            color: root.active ? Palette.text : Palette.text-dim;
+            font-weight: root.active ? 700 : 500;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+        if root.badge > 0: Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: max(22px, count.preferred-width + 12px);
+            height: 20px;
+            border-radius: 10px;
+            background: Palette.accent;
+            count := Text {
+                text: root.badge;
+                color: Palette.background;
+                font-size: 11px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Bar inherits Rectangle {
+    // 0–1, or negative for "working, no estimate yet".
+    in property <float> value;
+    height: 8px;
+    border-radius: self.height / 2;
+    background: Palette.progress-track;
+    clip: true;
+    Rectangle {
+        x: 0;
+        width: root.value < 0 ? parent.width * 0.3 : parent.width * clamp(root.value, 0, 1);
+        border-radius: root.height / 2;
+        background: @linear-gradient(90deg, Palette.accent-alt 0%, Palette.progress 100%);
+        animate width { duration: 200ms; }
+    }
+}
+
+// An on/off switch.
+export component Toggle inherits Rectangle {
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    width: 52px;
+    height: 28px;
+    border-radius: 14px;
+    background: checked ? Palette.accent : Palette.surface-alt;
+    border-width: 1.5px;
+    border-color: checked ? Palette.accent : (touch.has-hover ? Palette.accent : Palette.frame);
+    opacity: enabled ? 1 : 0.5;
+    animate background { duration: 140ms; }
+    knob := Rectangle {
+        x: root.checked ? root.width - self.width - 4px : 4px;
+        y: 4px;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: root.checked ? Palette.background : Palette.text-dim;
+        animate x { duration: 140ms; easing: ease-out; }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.toggled(!root.checked); }
+    }
+}
+
+// A numeric value with − / + buttons and a drag track.
+export component Stepper inherits Rectangle {
+    in property <float> value;
+    in property <float> minimum: 0;
+    in property <float> maximum: 100;
+    in property <float> step: 1;
+    in property <int> decimals: 0;
+    callback changed(float);
+    height: 34px;
+    width: 260px;
+    border-radius: 17px;
+    background: Palette.surface-alt;
+    border-width: 1.5px;
+    border-color: Palette.frame;
+    pure function clampv(v: float) -> float { return clamp(v, root.minimum, root.maximum); }
+    pure function frac() -> float {
+        return root.maximum > root.minimum ? (clampv(root.value) - root.minimum) / (root.maximum - root.minimum) : 0;
+    }
+    minus := Rectangle {
+        x: 0;
+        width: 34px;
+        height: parent.height;
+        border-radius: 17px;
+        background: m.has-hover ? Palette.button.brighter(30%) : transparent;
+        Text { text: "−"; color: Palette.text; font-size: 16px; horizontal-alignment: center; vertical-alignment: center; }
+        m := TouchArea { mouse-cursor: pointer; clicked => { root.changed(clampv(root.value - root.step)); } }
+    }
+    track := Rectangle {
+        x: 40px;
+        y: (parent.height - self.height) / 2;
+        width: parent.width - 150px;
+        height: 6px;
+        border-radius: 3px;
+        background: Palette.progress-track;
+        Rectangle {
+            x: 0;
+            width: parent.width * root.frac();
+            border-radius: 3px;
+            background: Palette.accent;
+        }
+        Rectangle {
+            x: parent.width * root.frac() - self.width / 2;
+            y: (parent.height - self.height) / 2;
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            background: Palette.text;
+        }
+        drag := TouchArea {
+            y: -10px;
+            height: parent.height + 20px;
+            mouse-cursor: pointer;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) || self.pressed {
+                    let raw = root.minimum + clamp(self.mouse-x / self.width, 0, 1) * (root.maximum - root.minimum);
+                    root.changed(clampv(round(raw / root.step) * root.step));
+                }
+            }
+            moved => {
+                if self.pressed {
+                    let raw = root.minimum + clamp(self.mouse-x / self.width, 0, 1) * (root.maximum - root.minimum);
+                    root.changed(clampv(round(raw / root.step) * root.step));
+                }
+            }
+        }
+    }
+    Text {
+        x: parent.width - 108px;
+        width: 70px;
+        height: parent.height;
+        text: root.decimals == 0 ? round(root.value) : round(root.value * pow(10, root.decimals)) / pow(10, root.decimals);
+        color: Palette.text;
+        font-size: 13px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    plus := Rectangle {
+        x: parent.width - self.width;
+        width: 34px;
+        height: parent.height;
+        border-radius: 17px;
+        background: p.has-hover ? Palette.button.brighter(30%) : transparent;
+        Text { text: "+"; color: Palette.text; font-size: 16px; horizontal-alignment: center; vertical-alignment: center; }
+        p := TouchArea { mouse-cursor: pointer; clicked => { root.changed(clampv(root.value + root.step)); } }
+    }
+}
+
+// A one-line text field; `accepted` fires on Enter.
+export component Field inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <bool> mono;
+    callback accepted(string);
+    callback edited(string);
+    height: 36px;
+    border-radius: 10px;
+    background: Palette.surface-alt;
+    border-width: 1.5px;
+    border-color: input.has-focus ? Palette.accent : Palette.frame;
+    input := TextInput {
+        x: 12px;
+        width: parent.width - 24px;
+        height: parent.height;
+        vertical-alignment: center;
+        color: Palette.text;
+        font-size: 14px;
+        font-family: root.mono ? Palette.mono-font : Palette.font;
+        text <=> root.text;
+        accepted => { root.accepted(self.text); }
+        edited => { root.edited(self.text); }
+    }
+    if root.text == "": Text {
+        x: 12px;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.placeholder;
+        color: Palette.text-dim;
+        font-size: 14px;
+    }
+    public function focus-input() {
+        input.focus();
+    }
+}
+
+// A colour swatch; `selected` shows a ring.
+export component Swatch inherits Rectangle {
+    in property <color> fill;
+    in property <bool> selected;
+    callback clicked();
+    width: 34px;
+    height: 34px;
+    border-radius: 17px;
+    background: fill;
+    border-width: selected ? 3px : (touch.has-hover ? 2px : 1px);
+    border-color: selected ? Palette.text : (touch.has-hover ? Palette.accent : Palette.frame);
+    drop-shadow-blur: selected ? 10px : 0;
+    drop-shadow-color: root.fill.with-alpha(70%);
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A large rounded tile button with a glyph and a label (Options items,
+// Storage places).
+export component TileButton inherits Rectangle {
+    in property <string> label;
+    in property <string> glyph;
+    in property <string> hint;
+    in property <bool> active;
+    callback clicked();
+    border-radius: 18px;
+    background: active ? Palette.accent.with-alpha(14%) : Palette.surface;
+    border-width: touch.has-hover || active ? 2px : 1.5px;
+    border-color: touch.has-hover || active ? Palette.accent : Palette.frame;
+    drop-shadow-blur: touch.has-hover ? 22px : 0;
+    drop-shadow-color: Palette.glow.with-alpha(45%);
+    animate border-color, drop-shadow-blur { duration: 140ms; }
+    VerticalLayout {
+        alignment: center;
+        spacing: 8px;
+        padding: 12px;
+        Text {
+            text: root.glyph;
+            color: Palette.accent-alt;
+            font-size: min(root.height * 0.3, 52px);
+            horizontal-alignment: center;
+        }
+        Text {
+            text: root.label;
+            color: Palette.text;
+            font-size: 18px;
+            font-weight: 700;
+            font-family: Palette.title-font;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        if root.hint != "": Text {
+            text: root.hint;
+            color: Palette.text-dim;
+            font-size: 12px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}

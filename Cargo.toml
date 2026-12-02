@@ -9,7 +9,10 @@ members = [
     "crates/neontv-assets",
     "crates/neontv-telemetry",
     "crates/neontv-sound",
+    "crates/neontv-ui",
     "crates/neontv-store",
+    "crates/neontv-settings",
+    "crates/neontv-files",
     "crates/neontv-daemon",
     "crates/neontv-compositor",
     "crates/neontvctl",
@@ -32,6 +35,7 @@ neontv-daemon = { path = "crates/neontv-daemon" }
 neontv-grid = { path = "crates/neontv-grid" }
 neontv-assets = { path = "crates/neontv-assets", default-features = false }
 neontv-telemetry = { path = "crates/neontv-telemetry" }
+neontv-ui = { path = "crates/neontv-ui" }
 
 anyhow = "1.0.100"
 cosmic-text = "0.19"
