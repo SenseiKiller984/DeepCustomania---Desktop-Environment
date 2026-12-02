@@ -85,9 +85,53 @@ section! {
         pub files: Files,
         /// Session start-up, environment and idle behaviour.
         pub session: Session,
+        /// NeonKeys, the on-screen keyboard.
+        pub keys: Keys,
         /// Mode profiles, keyed by name. Each profile is a partial configuration applied while the mode is active.
         #[default(crate::modes::builtin_modes())]
         pub modes: BTreeMap<String, ModeProfile>,
+    }
+}
+
+// ───────────────────────────── on-screen keyboard ─────────────────────────────
+
+choice! {
+    pub enum KeysAutoShow {
+        /// Whenever an application focuses a text field.
+        Always,
+        /// When a text field is focused and the last input came from a gamepad, remote, tablet or touch (no keyboard at hand).
+        #[default]
+        #[serde(rename = "gamepad")]
+        Couch,
+        /// Only when asked (hotkey, gamepad button, `keys.show`).
+        Never,
+    }
+}
+
+choice! {
+    pub enum KeysLayout {
+        #[default]
+        Qwerty,
+        Qwertz,
+        Azerty,
+    }
+}
+
+section! {
+    pub struct Keys {
+        /// Offer the on-screen keyboard.
+        #[default = true]
+        pub enabled: bool,
+        /// When it appears by itself.
+        pub auto_show: KeysAutoShow,
+        /// Letter arrangement (text goes to text-input applications exactly as shown; others get US key codes).
+        pub layout: KeysLayout,
+        /// Height as a fraction of the screen (0.2–0.6).
+        #[default = 0.38]
+        pub height: f64,
+        /// Shrink focused windows so the keyboard does not cover them.
+        #[default = true]
+        pub resize_windows: bool,
     }
 }
 
@@ -938,6 +982,7 @@ fn default_gamepad_buttons() -> BTreeMap<String, String> {
         ("right_trigger", "page_next"),
         ("left_bumper", "page_prev"),
         ("right_bumper", "page_next"),
+        ("left_thumb", "keyboard"),
         ("dpad_left", "page_prev"),
         ("dpad_right", "page_next"),
     ]
@@ -968,7 +1013,7 @@ section! {
         /// Stick that scrolls.
         #[default(Stick::Right)]
         pub scroll_stick: Stick,
-        /// Button → action. Buttons: `south`, `east`, `west`, `north`, `start`, `select`, `mode`, `left_bumper`, `right_bumper`, `left_trigger`, `right_trigger`, `left_thumb`, `right_thumb`, `dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`. Actions: `click`, `secondary_click`, `middle_click`, `back`, `home`, `page_prev`, `page_next`, `up`, `down`, `left`, `right`, `activate`, `mode_cycle`, or `call:<ipc.method>`.
+        /// Button → action. Buttons: `south`, `east`, `west`, `north`, `start`, `select`, `mode`, `left_bumper`, `right_bumper`, `left_trigger`, `right_trigger`, `left_thumb`, `right_thumb`, `dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`. Actions: `click`, `secondary_click`, `middle_click`, `back`, `home`, `page_prev`, `page_next`, `up`, `down`, `left`, `right`, `activate`, `mode_cycle`, `keyboard` (show or hide NeonKeys), or `call:<ipc.method>`.
         #[default(default_gamepad_buttons())]
         pub buttons: BTreeMap<String, String>,
     }

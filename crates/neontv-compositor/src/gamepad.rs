@@ -98,6 +98,7 @@ pub fn parse_action(action: &str) -> Option<PadAction> {
         "right" => PadAction::Key(KeyAction::Nav(Dir::Right)),
         "activate" => PadAction::Key(KeyAction::Activate),
         "mode_cycle" => PadAction::Call("mode.cycle".into()),
+        "keyboard" => PadAction::Call("keys.toggle".into()),
         other => PadAction::Call(other.strip_prefix("call:")?.trim().to_owned()),
     })
 }
@@ -180,6 +181,7 @@ impl Neon {
         if motion != (0.0, 0.0) && dt > 0.0 {
             let p = self.pointer_location;
             let to = (p.x + motion.0 * dt, p.y + motion.1 * dt);
+            self.keys.last_input = crate::keys::InputKind::Couch;
             self.pointer_motion_to(to.into(), self.now() as u32);
         }
         if scroll != 0.0 && dt > 0.0 {
@@ -189,6 +191,7 @@ impl Neon {
     }
 
     fn pad_button(&mut self, b: Button, pressed: bool) {
+        self.keys.last_input = crate::keys::InputKind::Couch;
         let time = self.now() as u32;
         if !pressed {
             if let Some(i) = self.gamepad.held.iter().position(|(h, _)| *h == b) {

@@ -143,6 +143,8 @@ pub struct Neon {
     pub displays: crate::displays::Displays,
     pub tablet_manager: smithay::wayland::tablet_manager::TabletManagerState,
     pub tablets: crate::tablets::Virtual,
+    /// NeonKeys, the on-screen keyboard and input method.
+    pub keys: crate::keys::Keys,
     /// A pointer press on the shell, waiting for its release or a hold.
     pub press: Option<crate::input::Press>,
     pub press_id: u64,
@@ -188,6 +190,7 @@ impl Neon {
         let screencopy = crate::screencopy::Screencopy::new(dh);
         let displays = crate::displays::Displays::new(dh);
         let tablet_manager = smithay::wayland::tablet_manager::TabletManagerState::new::<Neon>(dh);
+        let keys = crate::keys::Keys::new(dh);
         let viewporter_state = ViewporterState::new::<Self>(dh);
         let mut seat: Seat<Self> = seat_state.new_wl_seat(dh, "seat0");
         let kb = &cfg.input.keyboard;
@@ -265,6 +268,7 @@ impl Neon {
             displays,
             tablet_manager,
             tablets: crate::tablets::Virtual::default(),
+            keys,
             press: None,
             press_id: 0,
             ipc,
@@ -550,6 +554,17 @@ impl Neon {
             Decorations::Client => DecoMode::ClientSide,
             _ => DecoMode::ServerSide,
         };
+        // Focused windows make room for NeonKeys.
+        let size = match (size, self.keys_panel()) {
+            (Some(mut sz), Some(panel))
+                if self.cfg.keys.resize_windows && on_screen.is_none() && focus_like_now(entry) =>
+            {
+                let room = (panel.y - l.focus_rect.y).max(120.0) as i32;
+                sz.h = sz.h.min(room);
+                Some(sz)
+            }
+            (s, _) => s,
+        };
         let bounds: Size<i32, Logical> =
             on_screen.unwrap_or_else(|| (l.focus_rect.w.round() as i32, l.focus_rect.h.round() as i32).into());
         toplevel.with_pending_state(|s| {
@@ -691,6 +706,9 @@ impl Neon {
             }
             return self.lock_surface().map(|s| (s, Point::from((0.0, 0.0))));
         }
+        if self.keys_panel().is_some_and(|p| p.contains(neontv_grid::Point::new(pos.x, pos.y))) {
+            return None;
+        }
         if let Some(id) = self.prompts.last() {
             // A prompt is modal: only it gets the pointer.
             let p = self.prompt_placed(*id)?;
@@ -819,6 +837,7 @@ impl Neon {
         if keyboard.current_focus() != wanted {
             keyboard.set_focus(self, wanted.clone(), SERIAL_COUNTER.next_serial());
         }
+        self.text_input_focus(wanted.as_ref());
         for e in self.windows.values() {
             let active = wanted.as_ref().is_some_and(|w| e.window.toplevel().is_some_and(|t| t.wl_surface() == w));
             if e.window.set_activated(active)
@@ -1013,4 +1032,9 @@ impl Neon {
         }
         cmd.spawn()
     }
+}
+
+/// A window shown in focus presentation.
+fn focus_like_now(e: &WindowEntry) -> bool {
+    e.presentation == Presentation::Focus
 }

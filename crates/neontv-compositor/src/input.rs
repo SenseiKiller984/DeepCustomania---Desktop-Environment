@@ -34,11 +34,16 @@ pub enum KeyAction {
 impl Neon {
     pub fn process_input_event<I: InputBackend>(&mut self, event: InputEvent<I>) {
         match event {
-            InputEvent::Keyboard { event } => self.key(event.key_code(), event.state(), event.time_msec()),
+            InputEvent::Keyboard { event } => {
+                self.keys.last_input = crate::keys::InputKind::Keyboard;
+                self.key(event.key_code(), event.state(), event.time_msec())
+            }
             InputEvent::PointerMotion { event } => {
+                self.keys.last_input = crate::keys::InputKind::Pointer;
                 self.pointer_relative(event.delta(), event.delta_unaccel(), event.time());
             }
             InputEvent::PointerMotionAbsolute { event } => {
+                self.keys.last_input = crate::keys::InputKind::Couch;
                 let size = self.output_size();
                 let pos = event.position_transformed(size);
                 self.pointer_motion_to(pos, event.time_msec());
@@ -62,6 +67,9 @@ impl Neon {
         let pos = self.clamp_to_screens(pos);
         self.pointer_location = pos;
         // Crossing onto or off an extended screen moves the keyboard too.
+        if self.keys.visible {
+            self.keys_hover(neontv_grid::Point::new(pos.x, pos.y));
+        }
         let screen = self.screen_at(pos).map(|s| s.name.clone());
         if screen != self.active_screen {
             self.active_screen = screen;
@@ -100,6 +108,17 @@ impl Neon {
         let serial = SERIAL_COUNTER.next_serial();
         let now = self.now();
         let pos = self.pointer_location;
+        // NeonKeys takes clicks on its panel (keys act on release).
+        if button == BTN_LEFT
+            && let Some(panel) = self.keys_panel()
+            && panel.contains(neontv_grid::Point::new(pos.x, pos.y))
+        {
+            if state == ButtonState::Released {
+                self.keys_click(neontv_grid::Point::new(pos.x, pos.y));
+            }
+            self.dirty = true;
+            return;
+        }
         // Releasing on the shell: drop a dragged tile, or activate what was
         // pressed if the pointer is still on it.
         if state == ButtonState::Released && button == BTN_LEFT && (self.press.is_some() || self.grid.drag().is_some())

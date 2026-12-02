@@ -167,6 +167,7 @@ fn check(c: &Config) -> Checker {
             k.fail(format!("{at}.mode"), format!("expected \"preferred\" or WIDTHxHEIGHT[@HZ], got {:?}", out.mode));
         }
     }
+    k.range("keys.height", c.keys.height, 0.2, 0.6);
     let nl = &c.display.night_light;
     k.range("display.night_light.temperature", f64::from(nl.temperature), 1000.0, 10000.0);
     k.range("display.night_light.transition_min", f64::from(nl.transition_min), 0.0, 240.0);

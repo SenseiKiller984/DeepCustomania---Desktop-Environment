@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Namespaces the compositor answers for.
-pub const NAMESPACES: &[&str] = &["grid", "channel", "window", "compositor", "session", "telemetry", "display"];
+pub const NAMESPACES: &[&str] = &["grid", "channel", "window", "compositor", "session", "telemetry", "display", "keys"];
 
 #[derive(Debug)]
 pub(crate) enum Pending {
@@ -675,6 +675,44 @@ impl Neon {
             }
             "session.autostart" => Ok(self.autostart.to_json()),
             "display.list" => Ok(self.display_list()),
+            "keys.state" => Ok(self.keys_state()),
+            "keys.show" | "keys.hide" | "keys.toggle" => {
+                let show = match method {
+                    "keys.show" => true,
+                    "keys.hide" => false,
+                    _ => !self.keys.visible,
+                };
+                if show && !self.cfg.keys.enabled {
+                    Err(RpcError::new(code::INVALID_PARAMS, "keys.enabled is off"))
+                } else {
+                    self.keys_show(show, false);
+                    Ok(self.keys_state())
+                }
+            }
+            "keys.press" => {
+                #[derive(Deserialize, Default)]
+                #[serde(default)]
+                struct P {
+                    key: String,
+                }
+                params::<P>(p).and_then(|P { key }| {
+                    let k = crate::keys::Key::from_name(&key)
+                        .ok_or_else(|| RpcError::invalid_params(format!("unknown key {key:?}")))?;
+                    self.keys_press(&k);
+                    Ok(self.keys_state())
+                })
+            }
+            "keys.type" => {
+                #[derive(Deserialize, Default)]
+                #[serde(default)]
+                struct P {
+                    text: String,
+                }
+                params::<P>(p).map(|P { text }| {
+                    self.keys_type(&text);
+                    self.keys_state()
+                })
+            }
             "compositor.tablet" => {
                 #[derive(Deserialize, Default)]
                 #[serde(default)]

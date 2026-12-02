@@ -10,6 +10,7 @@ pub mod handlers;
 pub mod hotkeys;
 pub mod input;
 pub mod ipc;
+pub mod keys;
 pub mod outputs;
 pub mod protocols;
 pub mod render;

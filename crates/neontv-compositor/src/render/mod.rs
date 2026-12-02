@@ -209,6 +209,8 @@ pub struct Visual {
     pub bg_rect: Option<Rect>,
     /// When an extended screen last drew an animated background (ms).
     pub screens_animated_ms: f64,
+    /// The grid was zooming at the last frame (focus is settled after).
+    pub was_zooming: bool,
 }
 
 /// Renderers the shell is drawn with, and what their scenes are made of
@@ -316,6 +318,10 @@ pub fn needs_render(neon: &Neon) -> bool {
         return true;
     }
     if neon.visual.animated && now - neon.visual.last_anim_ms >= BACKGROUND_FRAME_MS {
+        return true;
+    }
+    // A NeonKeys key flashes briefly when pressed.
+    if neon.keys.pressed.is_some_and(|(_, at)| now - at < 300.0) {
         return true;
     }
     // `display.identify` labels, until just after they expire.
@@ -835,8 +841,16 @@ where
     let now = neon.now();
     // A tile held at a page edge flips the page after a moment.
     neon.grid.drag_tick(now);
+    // Keyboard focus waits for a zoom into a channel to end.
+    let zooming = neon.grid.zooming(now);
+    if neon.visual.was_zooming && !zooming {
+        neon.update_focus();
+    }
+    neon.visual.was_zooming = zooming;
     let frame = neon.grid.frame(now);
     let placed = neon.placements(&frame);
+    let keyboard = neon.keys_layout();
+    let keys_state = (neon.keys.shift, neon.keys.symbols, neon.keys.hover, neon.keys.pressed);
     let prompts: Vec<(Placed, smithay::desktop::Window)> = neon
         .prompts
         .iter()
@@ -1536,6 +1550,49 @@ where
                 y += lh;
             }
             sc.image_at("console/prompt", &pr, out.x + 16.0, y, 1.0);
+        }
+    }
+
+    // ── NeonKeys ──
+    if let Some((panel, keys)) = &keyboard {
+        let (shift, symbols, hover, pressed) = keys_state;
+        let radius = (panel.h * 0.06).clamp(8.0, 24.0);
+        if let Some(p) = panel_nine(assets, radius, scale, faded(pal.surface, 0.96)) {
+            sc.nine("keys/panel", &p, panel.inset(0.0, 0.0, -radius, 0.0), 1.0, true);
+        }
+        sc.rect("keys/edge", Rect::new(panel.x + radius, panel.y, panel.w - 2.0 * radius, 2.0), pal.accent.to_f32());
+        let key_r = (keys.first().map_or(10.0, |k| k.rect.h) * 0.18).clamp(4.0, 14.0);
+        let plain = panel_nine(assets, key_r, scale, pal.surface_alt);
+        let lit = panel_nine(assets, key_r, scale, pal.accent);
+        let held = panel_nine(assets, key_r, scale, faded(pal.accent, 0.35));
+        for (i, k) in keys.iter().enumerate() {
+            let kk = format!("keys/k{i}");
+            let flash = pressed.filter(|(j, at)| *j == i && now - at < 160.0).is_some();
+            let on = matches!(k.key, crate::keys::Key::Shift) && shift;
+            let face = if flash || hover == Some(i) {
+                &lit
+            } else if on {
+                &held
+            } else {
+                &plain
+            };
+            if let Some(f) = face {
+                sc.nine(&format!("{kk}/bg"), f, k.rect, 1.0, true);
+            }
+            let label = match &k.key {
+                crate::keys::Key::Page if symbols => "ABC".to_owned(),
+                crate::keys::Key::Space => format!("{:?}", cfg.keys.layout).to_uppercase(),
+                other => other.label(shift),
+            };
+            let color = if flash || hover == Some(i) { pal.background } else { pal.text };
+            let mut font = cfg.fonts.ui.clone();
+            font.size = (k.rect.h * 0.42).clamp(10.0, 40.0);
+            if !label.is_empty()
+                && let Some(t) = assets.text(&label, &font, "ui", scale, color, Some(k.rect.w))
+            {
+                let (w, h) = sc.natural(&t);
+                sc.image_at(&format!("{kk}/label"), &t, k.rect.center().x - w / 2.0, k.rect.center().y - h / 2.0, 1.0);
+            }
         }
     }
 

@@ -634,13 +634,14 @@ scroll_stick = "right"
 # `left_bumper`, `right_bumper`, `left_trigger`, `right_trigger`, `left_thumb`, `right_thumb`,
 # `dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`. Actions: `click`, `secondary_click`,
 # `middle_click`, `back`, `home`, `page_prev`, `page_next`, `up`, `down`, `left`, `right`,
-# `activate`, `mode_cycle`, or `call:<ipc.method>`.
+# `activate`, `mode_cycle`, `keyboard` (show or hide NeonKeys), or `call:<ipc.method>`.
 
 [cursor.gamepad.buttons]
 dpad_left = "page_prev"
 dpad_right = "page_next"
 east = "back"
 left_bumper = "page_prev"
+left_thumb = "keyboard"
 left_trigger = "page_prev"
 north = "home"
 right_bumper = "page_next"
@@ -1441,6 +1442,20 @@ dim_after_s = 0
 blank_after_s = 600
 # Suspend after this many idle seconds; 0 disables.
 suspend_after_s = 0
+
+# NeonKeys, the on-screen keyboard.
+[keys]
+# Offer the on-screen keyboard.
+enabled = true
+# When it appears by itself. One of: always, gamepad, never.
+auto_show = "gamepad"
+# Letter arrangement (text goes to text-input applications exactly as shown; others get US key
+# codes). One of: qwerty, qwertz, azerty.
+layout = "qwerty"
+# Height as a fraction of the screen (0.2–0.6).
+height = 0.38
+# Shrink focused windows so the keyboard does not cover them.
+resize_windows = true
 
 [modes.advanced]
 description = "Advanced: the channel grid with live CPU, GPU, memory and temperature graphs on every tile."

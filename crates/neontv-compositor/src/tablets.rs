@@ -60,6 +60,7 @@ impl Neon {
     /// The pen moves the shell pointer too (without telling the pointer's
     /// focus about it twice: clients get tablet events instead).
     fn pen_pointer(&mut self, pos: Point<f64, Logical>, time: u32) {
+        self.keys.last_input = crate::keys::InputKind::Couch;
         self.pointer_motion_to(pos, time);
     }
 

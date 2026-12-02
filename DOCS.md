@@ -201,6 +201,7 @@ In focus mode, keyboard and pointer go to the channel's windows. The back button
 | Buffers and scaling | wl_shm, linux-dmabuf (winit and udev backends), viewporter, fractional-scale |
 | Outputs | wl_output, xdg-output |
 | Clipboard | wl_data_device (drag and drop), primary selection, wlr data-control (clipboard managers) |
+| Text | text-input-v3 (NeonKeys is the input method) |
 | Input | cursor-shape, pointer constraints and relative pointer (games, emulators, remote desktops), keyboard-shortcuts-inhibit (the focused client gets every key, hotkeys included), tablet-v2 (drawing tablets: proximity, pressure, tilt, distance, rotation, slider, wheel, tip and buttons) |
 | Session | ext-session-lock ([4.12](#412-locking-and-idle)), ext-idle-notify, idle-inhibit |
 | Colour | wlr-gamma-control ([4.11](#411-screens-neondisplays)) |
@@ -246,6 +247,14 @@ With `cursor.gamepad.enabled`, the first pad whose name contains `cursor.gamepad
 ### 4.10 Autostart
 
 The compositor starts `session.autostart` programs once neontvd's configuration has arrived (or after 3 s without neontvd), each after its `delay_ms`, with the session environment. `restart` is `never`, `on_failure` (a non-zero exit) or `always`; a program that exits five times within a minute is given up on. Adding an entry starts it; removing one stops it (SIGTERM); and autostarted programs are stopped when the compositor exits, even on a crash. The default entries start the sound service and the polkit agent ([15.3](#153-administrator-prompts-polkit)). `session.autostart` lists them with their state.
+
+### 4.10b On-screen keyboard (NeonKeys)
+
+NeonKeys is a keyboard drawn by the compositor along the bottom of the primary screen (`keys.height` of it), for the sofa: it is used with the pointer — mouse, gamepad stick, remote, tablet, touch — and appears above everything, password prompts included. Letters follow `keys.layout` (`qwerty`, `qwertz`, `azerty`); `?123` switches to digits and symbols (number fields open there); Shift is for one letter; ◀ ▶ move the cursor; ⌄ hides it.
+
+It is also the compositor's input method (text-input-v3, version 2). Applications that use text-input — GTK, Qt, Firefox, Chromium — say when a text field is focused: with `keys.auto_show = "gamepad"` (the default) the keyboard comes up by itself when the last input came from a gamepad, remote, tablet or touch, `always` whenever a field is focused, `never` only on request; it goes away with the field. They receive typed text as committed strings, so any character works whatever the keyboard layout, and Backspace deletes through the protocol; Enter and the arrows are key presses. Applications may also ask to show or hide it. Everything else receives key presses with US key codes. With `keys.resize_windows`, focused windows shrink to the space above it.
+
+Show it with the gamepad's left stick button (action `keyboard`), a hotkey calling `keys.toggle`, or `keys.show`.
 
 ### 4.11 Screens (NeonDisplays)
 
@@ -691,7 +700,7 @@ Pointer appearance and gamepad pointer control.
 | `cursor.gamepad.acceleration` | float | `2.0` | Response curve exponent (1 = linear). At least 0.1. |
 | `cursor.gamepad.deadzone` | float | `0.15` | Ignored stick deflection (0–0.9). Range 0–0.9. |
 | `cursor.gamepad.scroll_stick` | enum | `"right"` | Stick that scrolls. Values: `left`, `right`. |
-| `cursor.gamepad.buttons` | map of string | *(see `config get --layer defaults`)* | Button → action. Buttons: `south`, `east`, `west`, `north`, `start`, `select`, `mode`, `left_bumper`, `right_bumper`, `left_trigger`, `right_trigger`, `left_thumb`, `right_thumb`, `dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`. Actions: `click`, `secondary_click`, `middle_click`, `back`, `home`, `page_prev`, `page_next`, `up`, `down`, `left`, `right`, `activate`, `mode_cycle`, or `call:<ipc.method>`. |
+| `cursor.gamepad.buttons` | map of string | *(see `config get --layer defaults`)* | Button → action. Buttons: `south`, `east`, `west`, `north`, `start`, `select`, `mode`, `left_bumper`, `right_bumper`, `left_trigger`, `right_trigger`, `left_thumb`, `right_thumb`, `dpad_up`, `dpad_down`, `dpad_left`, `dpad_right`. Actions: `click`, `secondary_click`, `middle_click`, `back`, `home`, `page_prev`, `page_next`, `up`, `down`, `left`, `right`, `activate`, `mode_cycle`, `keyboard` (show or hide NeonKeys), or `call:<ipc.method>`. |
 
 #### `[input]`
 
@@ -952,6 +961,18 @@ Session start-up, environment and idle behaviour.
 | `session.idle.dim_after_s` | integer | `0` | Dim outputs after this many idle seconds; 0 disables. |
 | `session.idle.blank_after_s` | integer | `600` | Blank outputs after this many idle seconds; 0 disables. |
 | `session.idle.suspend_after_s` | integer | `0` | Suspend after this many idle seconds; 0 disables. |
+
+#### `[keys]`
+
+NeonKeys, the on-screen keyboard.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `keys.enabled` | boolean | `true` | Offer the on-screen keyboard. |
+| `keys.auto_show` | enum | `"gamepad"` | When it appears by itself. Values: `always` (Whenever an application focuses a text field), `gamepad` (When a text field is focused and the last input came from a gamepad, remote, tablet or touch (no keyboard at hand)), `never` (Only when asked (hotkey, gamepad button, `keys.show`)). |
+| `keys.layout` | enum | `"qwerty"` | Letter arrangement (text goes to text-input applications exactly as shown; others get US key codes). Values: `qwerty`, `qwertz`, `azerty`. |
+| `keys.height` | float | `0.38` | Height as a fraction of the screen (0.2–0.6). Range 0.2–0.6. |
+| `keys.resize_windows` | boolean | `true` | Shrink focused windows so the keyboard does not cover them. |
 | `modes` | map of table | *(see `config get --layer defaults`)* | Mode profiles, keyed by name. Each profile is a partial configuration applied while the mode is active. |
 
 #### `[modes.<name>]`
@@ -1053,6 +1074,9 @@ Clients can publish their own topics with `events.emit`. Topics in the daemon's 
 | `compositor.frame` | `fps`, `avg_ms`, `max_ms`, once a second while `telemetry.enabled` |
 | `session.locked` | `locked` — a locker locked or unlocked the session |
 | `session.idle` | `dimmed`, `blanked` — `session.idle` dimmed, blanked or woke the screen |
+| `keys.visible` | `visible`, `auto` — NeonKeys appeared or went away |
+| `keys.text_input` | `active` — an application's text field took or lost the keyboard |
+| `keys.pressed` | `key` |
 | `display.changed` | `layout`, `screens: [{name, x, y, w, h, primary, mirror, channel}]` — the screens or their arrangement changed |
 | `display.night_light` | `temperature`, `strength` — night light's temperature changed |
 | `telemetry.sample` | as `telemetry.get` (without histories), every sample while `telemetry.enabled` |
@@ -1065,7 +1089,7 @@ A component claims a namespace with `provider.register {"namespace": "grid"}`. C
 
 Reserved namespaces: `neontv`, `config`, `mode`, `events`, `provider`, `pkg`, `process`, `theme`, `icons`, `client`, `ipc`.
 
-`neontv-compositor` provides `grid`, `channel`, `window`, `compositor`, `session`, `telemetry` and `display`; `neontv-sound` provides `sound`; and while they run, `neontv-store` provides `store`, `neontv-settings` `settings`, `neontv-files` `files` and the password prompt `polkit` (see [7.5](#75-method-reference)). The default hotkeys and corner buttons call them.
+`neontv-compositor` provides `grid`, `channel`, `window`, `compositor`, `session`, `telemetry`, `display` and `keys`; `neontv-sound` provides `sound`; and while they run, `neontv-store` provides `store`, `neontv-settings` `settings`, `neontv-files` `files` and the password prompt `polkit` (see [7.5](#75-method-reference)). The default hotkeys and corner buttons call them.
 
 ### 7.5 Method reference
 
@@ -1165,6 +1189,10 @@ A `Package` is `{id, backend, name, version, description, repo, installed, insta
 | `compositor.screenshot` | `path`, `cursor` (default false), `output` (default the primary) | `path`, `width`, `height` (answered after the next frame; every backend) |
 | `display.list` | – | `layout`, `night_light` (`enabled`, `temperature`, `tint`), `outputs: [{name, make, model, physical_mm, enabled, active, primary, mirror, x, y, width, height, scale, transform, mode, modes: [{width, height, refresh, preferred}], channel, gamma}]` (`gamma`: `client`, `night_light` or null) |
 | `display.identify` | `seconds` (default 3) | shows each screen's number and name on it; `screens` |
+| `keys.state` | – | `visible`, `auto_shown`, `shift`, `symbols`, `text_input` (a field is active), `purpose`, `typed`, `panel`, `keys: [{key, rect}]` |
+| `keys.show` / `keys.hide` / `keys.toggle` | – | shows or hides NeonKeys; the state |
+| `keys.press` | `key`: a character, or `backspace`, `enter`, `shift`, `space`, `left`, `right`, `page`, `hide` | presses a key of the panel; the state |
+| `keys.type` | `text` | types text (committed to a text field, else key presses); the state |
 | `compositor.tablet` | `x`, `y`, `pressure` (0–1), `down` (tip), `out` (leave proximity) | moves the virtual tablet's pen; `near`, `down`, `x`, `y` |
 | `compositor.pointer` | `x`, `y` | synthetic pointer motion; returns position and hover |
 | `compositor.click` | `x`?, `y`?, `button`? | synthetic click |
