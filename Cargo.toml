@@ -9,6 +9,7 @@ members = [
     "crates/neontv-assets",
     "crates/neontv-telemetry",
     "crates/neontv-sound",
+    "crates/neontv-store",
     "crates/neontv-daemon",
     "crates/neontv-compositor",
     "crates/neontvctl",

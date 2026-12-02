@@ -10,7 +10,7 @@ BINDIR  := $(DESTDIR)$(PREFIX)/bin
 DATADIR := $(DESTDIR)$(PREFIX)/share/neontv
 DOCDIR  := $(DESTDIR)$(PREFIX)/share/doc/neontv
 TARGET  := target/$(if $(filter dev,$(PROFILE)),debug,$(PROFILE))
-BINS    := neontvd neontv-compositor neontv-sound neontvctl
+BINS    := neontvd neontv-compositor neontv-sound neontv-store neontvctl
 
 .PHONY: all build test check fmt clippy bless install uninstall clean
 

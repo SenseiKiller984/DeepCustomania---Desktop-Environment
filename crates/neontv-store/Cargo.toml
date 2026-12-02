@@ -1,0 +1,36 @@
+[package]
+name = "neontv-store"
+description = "NeonTV Homebrew Store: browse, install, update and remove packages from the repos, the AUR and Flatpak"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lib]
+name = "neontv_store"
+path = "src/lib.rs"
+
+[[bin]]
+name = "neontv-store"
+path = "src/main.rs"
+
+[dependencies]
+neontv-ipc.workspace = true
+neontv-config.workspace = true
+neontv-assets.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit-wayland", "renderer-femtovg", "renderer-software", "accessibility"] }
+
+[dev-dependencies]
+neontv-daemon = { workspace = true, features = ["fake-backend"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true
