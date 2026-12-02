@@ -387,6 +387,9 @@ dialogs_as_overlay = true
 decorations = "server"
 # Window rules, evaluated in order.
 rules = []
+# App ids (globs) shown as system prompts, such as the password prompt: centred above everything
+# with the screen dimmed, holding keyboard focus until they close.
+prompt_apps = ["org.neontv.Polkit"]
 
 # Overlay size and dimming.
 [windows.overlay]
@@ -1379,11 +1382,20 @@ xwayland = "auto"
 xwayland_command = ["xwayland-satellite"]
 # Terminal command used by `process.spawn {"terminal": true}`.
 terminal = ["foot"]
-# Programs started with the session (by the compositor). The default starts the sound service.
+# Programs started with the session (by the compositor). The default starts the sound service and
+# the password prompt for administrator actions (polkit agent).
 
 [[session.autostart]]
 name = "sound"
 cmd = ["neontv-sound"]
+delay_ms = 0
+restart = "on_failure"
+# Programs started with the session (by the compositor). The default starts the sound service and
+# the password prompt for administrator actions (polkit agent).
+
+[[session.autostart]]
+name = "polkit"
+cmd = ["neontv-polkit"]
 delay_ms = 0
 restart = "on_failure"
 # Environment variables exported to everything the session starts.

@@ -1,0 +1,184 @@
+// The password prompt for administrator actions. The compositor shows it
+// as a system prompt: centred, above everything, with the screen dimmed.
+
+import { Palette, NeonButton } from "../../neontv-ui/ui/neon.slint";
+
+export { Palette }
+
+// A drawn padlock (original art).
+component Padlock inherits Rectangle {
+    width: 44px;
+    height: 52px;
+    Rectangle {
+        x: 9px;
+        y: 0px;
+        width: 26px;
+        height: 30px;
+        border-radius: 13px;
+        border-width: 4px;
+        border-color: Palette.accent-alt;
+    }
+    Rectangle {
+        x: 0px;
+        y: 20px;
+        width: 44px;
+        height: 32px;
+        border-radius: 8px;
+        background: Palette.accent;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: Palette.glow.with-alpha(55%);
+        Rectangle {
+            x: (parent.width - 6px) / 2;
+            y: 9px;
+            width: 6px;
+            height: 12px;
+            border-radius: 3px;
+            background: Palette.background;
+        }
+    }
+}
+
+export component PromptWindow inherits Window {
+    title: "Authentication required";
+    preferred-width: 540px;
+    preferred-height: 340px;
+    min-width: 420px;
+    background: Palette.surface;
+    default-font-family: Palette.font;
+
+    in property <string> message: "An application wants to make a change that needs an administrator.";
+    in property <string> action;
+    in property <string> prompt-text: "Password:";
+    in property <bool> echo;
+    in property <bool> busy;
+    in property <bool> ready;
+    in property <string> error;
+    in property <string> info;
+    in property <[string]> identities;
+    in property <int> identity-index;
+    in-out property <string> answer;
+
+    callback submit(string);
+    callback cancel();
+    callback pick-identity(int);
+
+    public function focus-answer() {
+        input.focus();
+    }
+
+    forward-focus: input;
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.cancel();
+                return accept;
+            }
+            return reject;
+        }
+
+        VerticalLayout {
+            padding: 26px;
+            spacing: 14px;
+
+            HorizontalLayout {
+                spacing: 18px;
+                alignment: start;
+                Padlock { }
+                VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "Authentication required";
+                        font-family: Palette.title-font;
+                        font-size: 21px;
+                        font-weight: 700;
+                        color: Palette.text;
+                    }
+                    Text {
+                        text: root.message;
+                        wrap: word-wrap;
+                        font-size: 14px;
+                        color: Palette.text-dim;
+                    }
+                }
+            }
+
+            if root.identities.length > 1: HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Text {
+                    text: "As";
+                    vertical-alignment: center;
+                    color: Palette.text-dim;
+                    font-size: 13px;
+                }
+                for name[i] in root.identities: NeonButton {
+                    text: name;
+                    primary: i == root.identity-index;
+                    clicked => { root.pick-identity(i); }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: root.prompt-text;
+                    color: Palette.text;
+                    font-size: 13px;
+                }
+                Rectangle {
+                    height: 40px;
+                    border-radius: 10px;
+                    background: Palette.surface-alt;
+                    border-width: 1.5px;
+                    border-color: input.has-focus ? Palette.accent : Palette.frame;
+                    input := TextInput {
+                        x: 12px;
+                        width: parent.width - 24px;
+                        height: parent.height;
+                        vertical-alignment: center;
+                        input-type: root.echo ? InputType.text : InputType.password;
+                        enabled: !root.busy;
+                        color: Palette.text;
+                        font-size: 15px;
+                        text <=> root.answer;
+                        accepted => {
+                            if (root.ready && !root.busy) {
+                                root.submit(self.text);
+                            }
+                        }
+                    }
+                }
+                Text {
+                    text: root.error != "" ? root.error : root.busy ? "Checking…" : root.info;
+                    color: root.error != "" ? Palette.urgent : Palette.text-dim;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+            }
+
+            Text {
+                text: root.action;
+                font-family: Palette.mono-font;
+                font-size: 11px;
+                color: Palette.text-dim;
+                overflow: elide;
+            }
+
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: end;
+                NeonButton {
+                    text: "Cancel";
+                    clicked => { root.cancel(); }
+                }
+                NeonButton {
+                    text: "Authenticate";
+                    primary: true;
+                    enabled: root.ready && !root.busy;
+                    clicked => { root.submit(root.answer); }
+                }
+            }
+        }
+    }
+}

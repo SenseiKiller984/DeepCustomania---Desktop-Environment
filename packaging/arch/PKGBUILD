@@ -32,7 +32,7 @@ optdepends=(
   'yay: AUR packages in the Homebrew Store'
   'flatpak: Flatpak apps in the Homebrew Store'
   'pacman-contrib: faster update checks (checkupdates)'
-  'polkit: installing packages and mounting drives'
+  'polkit: administrator actions (password prompt), installing packages, mounting drives'
   'udisks2: mounting removable drives in Storage'
   'xdg-utils: opening files from Storage'
   'foot: the default terminal channel'

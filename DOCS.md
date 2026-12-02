@@ -525,6 +525,7 @@ How application windows are presented.
 | `windows.rules[].presentation` | any |  | Presentation to use. |
 | `windows.rules[].channel` | string (optional) |  | Put the window in this channel id. |
 | `windows.rules[].opacity` | float (optional) |  | Window opacity (0–1). |
+| `windows.prompt_apps` | array of string | `["org.neontv.Polkit"]` | App ids (globs) shown as system prompts, such as the password prompt: centred above everything with the screen dimmed, holding keyboard focus until they close. |
 
 #### `[animation]`
 
@@ -867,7 +868,7 @@ Session start-up, environment and idle behaviour.
 | `session.xwayland` | enum | `"auto"` | X11 application support through xwayland-satellite (sets `DISPLAY` for programs the compositor starts). Values: `auto` (Start `xwayland-satellite` when it is installed), `off` (Never run X11 applications). |
 | `session.xwayland_command` | array of string | `["xwayland-satellite"]` | Command that provides Xwayland; the display (`:N`) is appended. |
 | `session.terminal` | array of string | `["foot"]` | Terminal command used by `process.spawn {"terminal": true}`. |
-| `session.autostart` | array of table | *(see `config get --layer defaults`)* | Programs started with the session (by the compositor). The default starts the sound service. |
+| `session.autostart` | array of table | *(see `config get --layer defaults`)* | Programs started with the session (by the compositor). The default starts the sound service and the password prompt for administrator actions (polkit agent). |
 | **`session.autostart[]`** | table | | A program started with the session. |
 | `session.autostart[].name` | string | `""` | Display name. |
 | `session.autostart[].cmd` | array of string | `[]` | Command line. |

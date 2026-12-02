@@ -1,0 +1,38 @@
+[package]
+name = "neontv-polkit"
+description = "NeonTV polkit authentication agent and password prompt"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.95"  # Slint 1.19
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lib]
+name = "neontv_polkit"
+path = "src/lib.rs"
+
+[[bin]]
+name = "neontv-polkit"
+path = "src/main.rs"
+
+[dependencies]
+neontv-ipc.workspace = true
+neontv-config.workspace = true
+neontv-ui.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+blocking = "1.6"
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit-wayland", "renderer-femtovg", "renderer-software", "accessibility"] }
+
+[dev-dependencies]
+neontv-daemon.workspace = true
+png.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -116,6 +116,8 @@ pub struct Neon {
     /// What the last frame showed (clock text, background animation).
     pub visual: crate::render::Visual,
     pub shader: crate::shader::ShaderBg,
+    /// System prompts (`windows.prompt_apps`), oldest first.
+    pub prompts: Vec<WindowId>,
     /// The Bare Bones console (bus traffic and command prompt).
     pub console: crate::console::Console,
     /// System telemetry for the Monitor channel and Advanced/Expert modes.
@@ -235,6 +237,7 @@ impl Neon {
             textures: crate::render::Textures::default(),
             visual: crate::render::Visual::default(),
             shader: crate::shader::ShaderBg::default(),
+            prompts: Vec::new(),
             console: crate::console::Console::default(),
             telemetry,
             hover_announced: None,
@@ -269,6 +272,31 @@ impl Neon {
         self.output = Some(output);
         self.configure_all();
         self.dirty = true;
+    }
+
+    /// The session is locked or a system prompt is up: the shell itself
+    /// takes no input.
+    pub fn modal(&self) -> bool {
+        self.locked() || !self.prompts.is_empty()
+    }
+
+    /// Where a system prompt shows: centred on the output at its own size.
+    pub fn prompt_placed(&self, id: WindowId) -> Option<Placed> {
+        let e = self.windows.get(&id)?;
+        let size = e.window.geometry().size;
+        if size.w <= 0 || size.h <= 0 {
+            return None; // not mapped yet
+        }
+        let out = self.grid.layout.output;
+        let (w, h) = (f64::from(size.w).min(out.w), f64::from(size.h).min(out.h));
+        Some(Placed {
+            id,
+            rect: Rect::new(out.x + ((out.w - w) / 2.0).round(), out.y + ((out.h - h) / 2.0).round(), w, h),
+            scale: 1.0,
+            alpha: 1.0,
+            live: true,
+            clip: None,
+        })
     }
 
     pub fn output_size(&self) -> Size<i32, Logical> {
@@ -330,6 +358,20 @@ impl Neon {
         });
         let parent = toplevel.parent().and_then(|p| self.window_id_for_surface(&p));
         let info = WindowInfo { app_id, title, parent };
+        if self.cfg.windows.prompt_apps.iter().any(|g| neontv_proto::glob::glob_match(g, &info.app_id)) {
+            let entry = self.windows.get_mut(&id).expect("present");
+            entry.info = info.clone();
+            entry.assigned = true;
+            entry.presentation = Presentation::Overlay;
+            self.prompts.push(id);
+            tracing::info!(window = id.0, app_id = %info.app_id, "system prompt");
+            self.ipc.emit("window.opened", serde_json::json!({"window": id.0, "app_id": info.app_id, "title": info.title, "channel": null, "prompt": true}));
+            self.publish_toplevel(id);
+            self.configure_window(id);
+            self.update_focus();
+            self.dirty = true;
+            return;
+        }
         let focused = self.grid.focused_channel().map(str::to_owned);
         let assignment = self.grid.channels.assign(id, &info, focused.as_deref());
         let entry = self.windows.get_mut(&id).expect("present");
@@ -378,6 +420,7 @@ impl Neon {
         let Some(id) = self.window_id_for_surface(surface.wl_surface()) else { return };
         self.windows.remove(&id);
         self.retire_toplevel(id);
+        self.prompts.retain(|p| *p != id);
         if let Some(r) = self.grid.channels.remove_window(id) {
             self.ipc.emit(
                 "window.closed",
@@ -399,7 +442,10 @@ impl Neon {
         let Some(entry) = self.windows.get(&id) else { return };
         let Some(toplevel) = entry.window.toplevel() else { return };
         let l = &self.grid.layout;
+        let prompt = self.prompts.contains(&id);
         let size: Option<Size<i32, Logical>> = match entry.presentation {
+            // Prompts pick their own size.
+            _ if prompt => None,
             Presentation::Focus => Some((l.focus_rect.w.round() as i32, l.focus_rect.h.round() as i32).into()),
             Presentation::Overlay if entry.info.parent.is_none() => {
                 Some((l.overlay_rect.w.round() as i32, l.overlay_rect.h.round() as i32).into())
@@ -531,6 +577,16 @@ impl Neon {
             // Lock surfaces cover the output; nothing else gets input.
             return self.lock_surface().map(|s| (s, Point::from((0.0, 0.0))));
         }
+        if let Some(id) = self.prompts.last() {
+            // A prompt is modal: only it gets the pointer.
+            let p = self.prompt_placed(*id)?;
+            let e = self.windows.get(&p.id)?;
+            let origin = Point::<f64, Logical>::from((p.rect.x, p.rect.y)) - e.window.geometry().loc.to_f64();
+            return e
+                .window
+                .surface_under(pos - origin, WindowSurfaceType::ALL)
+                .map(|(s, sp)| (s, sp.to_f64() + origin));
+        }
         let output = self.output.as_ref()?;
         let map = layer_map_for_output(output);
         for layer in [WlrLayer::Overlay, WlrLayer::Top] {
@@ -565,6 +621,9 @@ impl Neon {
     fn wanted_focus(&self) -> Option<WlSurface> {
         if self.locked() {
             return self.lock_surface();
+        }
+        if let Some(id) = self.prompts.last() {
+            return self.windows.get(id)?.window.toplevel().map(|t| t.wl_surface().clone());
         }
         if let Some(output) = &self.output {
             let map = layer_map_for_output(output);

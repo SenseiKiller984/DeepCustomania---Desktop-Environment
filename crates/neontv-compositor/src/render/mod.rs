@@ -342,7 +342,7 @@ where
 
     /// A rectangular outline.
     fn outline(&mut self, key: &str, r: Rect, width: f64, color: Rgba) {
-        if width <= 0.0 {
+        if width <= 0.0 || r.w < 2.0 * width || r.h < 2.0 * width {
             return;
         }
         self.rect(format!("{key}/t"), Rect::new(r.x, r.y, r.w, width), color);
@@ -588,6 +588,11 @@ where
     let now = neon.now();
     let frame = neon.grid.frame(now);
     let placed = neon.placements(&frame);
+    let prompts: Vec<(Placed, smithay::desktop::Window)> = neon
+        .prompts
+        .iter()
+        .filter_map(|id| Some((neon.prompt_placed(*id)?, neon.windows.get(id)?.window.clone())))
+        .collect();
     let clock = clock_text(neon);
     let pal = Palette::new(&neon.assets);
     let cfg = &neon.cfg;
@@ -1088,6 +1093,15 @@ where
         sc.layers(o, &[WlrLayer::Top, WlrLayer::Overlay]);
     }
 
+    // ── system prompts: above everything, the rest dimmed ──
+    if !prompts.is_empty() {
+        sc.rect("prompt/dim", out, with_alpha([0.0, 0.0, 0.0, 1.0], cfg.windows.overlay.dim.max(0.35)));
+        for (i, (p, w)) in prompts.iter().enumerate() {
+            sc.window(w, p);
+            sc.outline(&format!("prompt/{i}"), p.rect, 1.0, pal.accent.to_f32());
+        }
+    }
+
     // ── Bare Bones console ──
     if bare {
         let bb = &cfg.barebones;
@@ -1231,10 +1245,12 @@ pub fn send_frames(neon: &mut Neon, output: &Output) {
     let frame = neon.grid.frame(now);
     let placed = neon.placements(&frame);
     let zooming = neon.grid.zooming(now);
+    let prompts = neon.prompts.clone();
     let thumb_interval = 1000.0 / f64::from(neon.cfg.grid.thumbnail_fps.max(1));
     let elapsed = Duration::from_secs_f64(now / 1000.0);
     for (id, e) in neon.windows.iter_mut() {
         let interval = match placed.iter().find(|p| p.id == *id) {
+            _ if prompts.contains(id) => 0.0,
             Some(p) if p.live => 0.0,
             Some(_) if zooming => 0.0,
             Some(_) => thumb_interval,

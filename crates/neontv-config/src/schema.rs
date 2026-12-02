@@ -786,6 +786,9 @@ section! {
         pub decorations: Decorations,
         /// Window rules, evaluated in order.
         pub rules: Vec<WindowRule>,
+        /// App ids (globs) shown as system prompts, such as the password prompt: centred above everything with the screen dimmed, holding keyboard focus until they close.
+        #[default(vec!["org.neontv.Polkit".to_owned()])]
+        pub prompt_apps: Vec<String>,
     }
 }
 
@@ -1762,13 +1765,11 @@ section! {
         /// Terminal command used by `process.spawn {"terminal": true}`.
         #[default(svec(&["foot"]))]
         pub terminal: Vec<String>,
-        /// Programs started with the session (by the compositor). The default starts the sound service.
-        #[default(vec![Autostart {
-            name: "sound".into(),
-            cmd: svec(&["neontv-sound"]),
-            delay_ms: 0,
-            restart: Restart::OnFailure,
-        }])]
+        /// Programs started with the session (by the compositor). The default starts the sound service and the password prompt for administrator actions (polkit agent).
+        #[default(vec![
+            Autostart { name: "sound".into(), cmd: svec(&["neontv-sound"]), delay_ms: 0, restart: Restart::OnFailure },
+            Autostart { name: "polkit".into(), cmd: svec(&["neontv-polkit"]), delay_ms: 0, restart: Restart::OnFailure },
+        ])]
         pub autostart: Vec<Autostart>,
         /// Environment variables exported to everything the session starts.
         pub env: BTreeMap<String, String>,

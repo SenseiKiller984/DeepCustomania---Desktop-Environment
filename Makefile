@@ -11,7 +11,7 @@ DATADIR := $(DESTDIR)$(PREFIX)/share/neontv
 DOCDIR  := $(DESTDIR)$(PREFIX)/share/doc/neontv
 SESSDIR := $(DESTDIR)$(PREFIX)/share/wayland-sessions
 TARGET  := target/$(if $(filter dev,$(PROFILE)),debug,$(PROFILE))
-BINS    := neontvd neontv-session neontv-compositor neontv-sound neontv-store neontv-settings neontv-files neontvctl
+BINS    := neontvd neontv-session neontv-compositor neontv-sound neontv-store neontv-settings neontv-files neontv-polkit neontvctl
 
 .PHONY: all build test check fmt clippy bless install uninstall clean
 

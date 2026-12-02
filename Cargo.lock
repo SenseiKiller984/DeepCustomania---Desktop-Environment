@@ -3396,6 +3396,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "neontv-polkit"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blocking",
+ "clap",
+ "neontv-config",
+ "neontv-daemon",
+ "neontv-ipc",
+ "neontv-ui",
+ "png",
+ "serde",
+ "serde_json",
+ "slint",
+ "tempfile",
+ "tracing",
+ "zbus",
+]
+
+[[package]]
 name = "neontv-proto"
 version = "0.1.0"
 dependencies = [

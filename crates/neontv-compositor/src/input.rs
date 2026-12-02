@@ -90,7 +90,7 @@ impl Neon {
         let serial = SERIAL_COUNTER.next_serial();
         let now = self.now();
         let pos = self.pointer_location;
-        if state == ButtonState::Pressed && !pointer.is_grabbed() && !self.locked() {
+        if state == ButtonState::Pressed && !pointer.is_grabbed() && !self.modal() {
             let target = self.grid.target_at(neontv_grid::Point::new(pos.x, pos.y));
             let in_grid = matches!(self.grid.view(), View::Grid) || self.grid.zooming(now);
             if in_grid {
@@ -130,7 +130,7 @@ impl Neon {
             .amount(Axis::Horizontal)
             .unwrap_or_else(|| event.amount_v120(Axis::Horizontal).unwrap_or(0.0) * 15.0 / 120.0);
         let now = self.now();
-        if matches!(self.grid.view(), View::Grid) && !self.locked() {
+        if matches!(self.grid.view(), View::Grid) && !self.modal() {
             // Scrolling flips pages on the grid.
             let delta = if v.abs() >= h.abs() { v } else { h };
             if delta.abs() > 0.5 {
@@ -185,11 +185,12 @@ impl Neon {
                 neon.suppressed_keys.insert(code);
                 return FilterResult::Intercept(KeyAction::Vt(n));
             }
-            // Locked: only the locker gets keys. Clients that inhibit
-            // shortcuts (games, VMs) get every key while focused.
+            // Locked or prompting: only the locker or the prompt gets keys.
+            // Clients that inhibit shortcuts (games, VMs) get every key
+            // while focused.
             {
                 use smithay::wayland::keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitorSeat;
-                if neon.locked() || neon.seat.keyboard_shortcuts_inhibited() {
+                if neon.modal() || neon.seat.keyboard_shortcuts_inhibited() {
                     return FilterResult::Forward;
                 }
             }
