@@ -1,0 +1,36 @@
+[package]
+name = "neontv-assets"
+description = "NeonTV asset engine: theme packs, icon packs, SVG/PNG rasterisation, text and shapes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[features]
+default = ["render"]
+# Rasterising, text and the AssetEngine. Without it the crate only reads,
+# lists and installs packs (what neontvd needs).
+render = ["dep:cosmic-text", "dep:resvg"]
+
+[dependencies]
+neontv-config.workspace = true
+cosmic-text = { workspace = true, optional = true }
+flate2.workspace = true
+libc.workspace = true
+quick-xml.workspace = true
+resvg = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+tar.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+tracing.workspace = true
+zstd.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -25,6 +25,7 @@ neontv-proto.workspace = true
 neontv-ipc.workspace = true
 neontv-config.workspace = true
 neontv-pkg.workspace = true
+neontv-assets.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 futures-util.workspace = true

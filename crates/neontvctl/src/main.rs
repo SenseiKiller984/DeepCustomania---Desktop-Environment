@@ -46,6 +46,15 @@ enum Cmd {
     /// Homebrew Store: search, install, remove and upgrade packages.
     #[command(subcommand)]
     Pkg(PkgCmd),
+    /// System telemetry from the compositor (CPU, GPU, memory, temperatures…).
+    Telemetry {
+        /// Follow `telemetry.sample` events (needs `telemetry.enabled`, e.g. the advanced mode).
+        #[arg(long)]
+        watch: bool,
+        /// Include the recorded history (JSON output only).
+        #[arg(long)]
+        history: bool,
+    },
     /// Print events as they happen (all topics by default).
     Subscribe {
         /// Topic globs such as `config.changed`, `pkg.job.*` or `mode`.
@@ -139,11 +148,22 @@ enum ModeCmd {
 
 #[derive(Debug, Subcommand)]
 enum PackCmd {
+    /// The active pack.
     Get,
+    /// Switch to an installed pack (applies live).
     Set {
         pack: String,
         #[arg(long)]
         persist: bool,
+    },
+    /// Installed packs.
+    List,
+    /// Install a pack from a directory, .tar, .tar.gz or .tar.zst.
+    Install {
+        path: std::path::PathBuf,
+        /// Switch to it after installing.
+        #[arg(long)]
+        activate: bool,
     },
 }
 
@@ -411,6 +431,43 @@ impl Ctl {
                 let r = self.call(&format!("{kind}.set"), json!({"pack": pack, "persist": persist}))?;
                 if self.json { print(&r, true) } else { self.print_changes(&r) }
             }
+            PackCmd::List => {
+                let r = self.call(&format!("{kind}.list"), Value::Null)?;
+                if self.json {
+                    print(&r, true);
+                } else {
+                    for p in r.as_array().into_iter().flatten() {
+                        let mark = if p["active"] == true { "*" } else { " " };
+                        let origin = if p["builtin"] == true { " (built in)" } else { "" };
+                        println!(
+                            "{mark} {:<20} {:<24} {}{origin}",
+                            p["id"].as_str().unwrap_or_default(),
+                            p["name"].as_str().unwrap_or_default(),
+                            p["version"].as_str().unwrap_or_default()
+                        );
+                        for w in p["warnings"].as_array().into_iter().flatten() {
+                            println!("      warning: {}", w.as_str().unwrap_or_default());
+                        }
+                    }
+                }
+            }
+            PackCmd::Install { path, activate } => {
+                let abs = std::fs::canonicalize(&path).unwrap_or(path);
+                let r = self.call(&format!("{kind}.install"), json!({"path": abs, "activate": activate}))?;
+                if self.json {
+                    print(&r, true);
+                } else {
+                    println!(
+                        "installed {} ({}) at {}",
+                        r["installed"]["id"].as_str().unwrap_or_default(),
+                        r["installed"]["name"].as_str().unwrap_or_default(),
+                        r["installed"]["path"].as_str().unwrap_or_default()
+                    );
+                    if activate {
+                        println!("now active");
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -669,6 +726,29 @@ fn run(cli: Cli) -> Result<bool, Error> {
         Cmd::Theme(c) => ctl.pack("theme", c)?,
         Cmd::IconPack(c) => ctl.pack("icons", c)?,
         Cmd::Pkg(c) => return ctl.pkg(c),
+        Cmd::Telemetry { watch, history } => {
+            let v = ctl.call("telemetry.get", json!({"history": history}))?;
+            if ctl.json {
+                println!("{v}");
+            } else {
+                println!("{}", telemetry_line(&v));
+            }
+            if watch {
+                if !v["enabled"].as_bool().unwrap_or(false) {
+                    eprintln!("neontvctl: telemetry.enabled is off; switch to the advanced mode to stream samples");
+                }
+                ctl.client.subscribe(&["telemetry.sample"], &[])?;
+                loop {
+                    let ev = ctl.client.next_event()?;
+                    if ctl.json {
+                        println!("{}", ev.data);
+                    } else {
+                        println!("{}", telemetry_line(&ev.data));
+                    }
+                    std::io::stdout().flush().ok();
+                }
+            }
+        }
         Cmd::Subscribe { topics, paths } => {
             let topics: Vec<&str> =
                 if topics.is_empty() { vec!["**"] } else { topics.iter().map(String::as_str).collect() };
@@ -728,4 +808,38 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+/// One line summarising a `telemetry.get` / `telemetry.sample` payload.
+fn telemetry_line(v: &Value) -> String {
+    use neontv_telemetry::{human_bytes, human_rate};
+    let s = &v["sample"];
+    if s.is_null() {
+        return "no sample yet (nothing shows telemetry: enable it with the advanced mode or show the System Monitor)"
+            .into();
+    }
+    let f = |k: &str| s[k].as_f64();
+    let pct = |x: Option<f64>| x.map_or("n/a".to_owned(), |x| format!("{:.0}%", x * 100.0));
+    let temp = |x: Option<f64>| x.map_or("n/a".to_owned(), |x| format!("{x:.0}°C"));
+    let bytes = |k: &str| human_bytes(s[k].as_u64().unwrap_or(0));
+    let mut line = format!(
+        "cpu {}  mem {}/{}  gpu {}  cpu-temp {}  gpu-temp {}  net ↓{} ↑{}  disk r {} w {}",
+        pct(f("cpu")),
+        bytes("mem_used"),
+        bytes("mem_total"),
+        pct(f("gpu")),
+        temp(f("cpu_temp")),
+        temp(f("gpu_temp")),
+        human_rate(f("net_rx").unwrap_or(0.0)),
+        human_rate(f("net_tx").unwrap_or(0.0)),
+        human_rate(f("disk_read").unwrap_or(0.0)),
+        human_rate(f("disk_write").unwrap_or(0.0)),
+    );
+    if let Some(fps) = v["fps"].as_f64() {
+        line.push_str(&format!("  fps {fps:.0}"));
+    }
+    if let Some(r) = v["ipc_rate"].as_f64() {
+        line.push_str(&format!("  ipc {r:.0}/s"));
+    }
+    line
 }

@@ -24,6 +24,7 @@ impl Env {
             socket: Some(dir.path().join("run/neontv.sock")),
             watch: Some(true),
             init_logging: false,
+            pack_root: Some(dir.path().join("packs")),
         };
         let daemon = DaemonHandle::spawn(opts).unwrap();
         Self { dir, daemon: Some(daemon) }
@@ -118,8 +119,8 @@ fn live_config_and_filtered_events() {
     assert_eq!(c.call("config.get", json!({"path": "grid.columns"})).unwrap(), json!(5));
 
     // A theme change reaches the unfiltered subscriber but not the grid one.
-    c.call("theme.set", json!({"pack": "aurora"})).unwrap();
-    assert_eq!(wait_for(&mut all, "theme.changed")["pack"], "aurora");
+    c.call("config.set", json!({"path": "theme.overrides.accent", "value": "#00ff00"})).unwrap();
+    assert_eq!(wait_for(&mut all, "theme.changed")["overrides"]["accent"], "#00ff00");
     c.call("config.set", json!({"path": "grid.rows", "value": 2})).unwrap();
     let ev = wait_for(&mut sub, "config.changed");
     assert_eq!(ev["changes"][0]["path"], "grid.rows", "the theme change was filtered out");
@@ -334,7 +335,13 @@ fn socket_moves_live() {
     let second = dir.path().join("b/neontv.sock");
     let file = dir.path().join("neontv.toml");
     std::fs::write(&file, format!("[ipc]\nsocket_path = {:?}\n", first.display().to_string())).unwrap();
-    let opts = Options { sources: Sources::isolated(file), socket: None, watch: Some(false), init_logging: false };
+    let opts = Options {
+        sources: Sources::isolated(file),
+        socket: None,
+        watch: Some(false),
+        init_logging: false,
+        pack_root: Some(dir.path().join("packs")),
+    };
     let daemon = DaemonHandle::spawn(opts).unwrap();
     assert_eq!(daemon.socket(), first.as_path());
 
@@ -350,4 +357,29 @@ fn socket_moves_live() {
     drop(daemon);
     assert!(!second.exists(), "socket removed on shutdown");
     let _ = Id::Num(0);
+}
+
+#[test]
+fn theme_and_icon_packs() {
+    let env = Env::start("");
+    let mut c = env.client();
+    let themes = c.call("theme.list", Value::Null).unwrap();
+    let default = themes.as_array().unwrap().iter().find(|t| t["id"] == "neon-default").unwrap().clone();
+    assert_eq!(default["active"], true);
+    assert_eq!(default["builtin"], true);
+    assert_eq!(rpc_code(c.call("theme.set", json!({"pack": "no-such-theme"}))), code::NOT_FOUND);
+    let icons = c.call("icons.list", Value::Null).unwrap();
+    assert!(icons.as_array().unwrap().iter().any(|i| i["id"] == "neon-default"));
+
+    // Install a theme from a directory and activate it.
+    let src = env.dir.path().join("retro");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(src.join("theme.toml"), "[theme]\nname = \"Retro\"\n[palette]\naccent = \"#00ff00\"\n").unwrap();
+    let mut sub = env.client();
+    sub.subscribe(&["theme.changed"], &[]).unwrap();
+    let r = c.call("theme.install", json!({"path": src, "activate": true})).unwrap();
+    assert_eq!(r["installed"]["id"], "retro");
+    assert_eq!(wait_for(&mut sub, "theme.changed")["pack"], "retro");
+    assert_eq!(c.call("theme.get", Value::Null).unwrap()["pack"], "retro");
+    assert_eq!(rpc_code(c.call("theme.install", json!({"path": "/nonexistent.tar.gz"}))), code::IO_ERROR);
 }

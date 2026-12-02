@@ -15,12 +15,18 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Namespaces the compositor answers for.
-pub const NAMESPACES: &[&str] = &["grid", "channel", "window", "compositor", "session"];
+pub const NAMESPACES: &[&str] = &["grid", "channel", "window", "compositor", "session", "telemetry"];
 
 #[derive(Debug)]
 enum Pending {
     ConfigGet,
     Ignore(String),
+    /// The all-topics subscription that feeds the Bare Bones console.
+    ConsoleSubscribe,
+    /// A command typed at the console, answered there.
+    Console(String),
+    /// `neontv.stats` for the IPC monitor.
+    Stats,
 }
 
 /// Connection to `neontvd` (optional: the compositor also runs standalone).
@@ -28,6 +34,8 @@ enum Pending {
 pub struct Ipc {
     bridge: Option<Bridge>,
     pending: HashMap<Id, Pending>,
+    /// Subscription id of the console feed (`Some(None)` while requested).
+    console_sub: Option<Option<u64>>,
 }
 
 impl Ipc {
@@ -39,7 +47,7 @@ impl Ipc {
         let bridge = Bridge::spawn(path, Duration::from_secs(1), move |ev| {
             let _ = tx.send(ev);
         });
-        Self { bridge: Some(bridge), pending: HashMap::new() }
+        Self { bridge: Some(bridge), pending: HashMap::new(), console_sub: None }
     }
 
     pub fn socket_path(&self) -> Option<&Path> {
@@ -62,6 +70,13 @@ impl Ipc {
     pub fn emit(&mut self, topic: &str, data: Value) {
         if self.connected() {
             self.call("events.emit", json!({"topic": topic, "data": data}), Pending::Ignore("events.emit".into()));
+        }
+    }
+
+    /// Ask the daemon for its message counters (answered in `on_ipc_stats`).
+    pub fn request_stats(&mut self) {
+        if self.connected() && !self.pending.values().any(|p| matches!(p, Pending::Stats)) {
+            self.call("neontv.stats", Value::Null, Pending::Stats);
         }
     }
 
@@ -120,6 +135,8 @@ impl Neon {
                     Pending::Ignore("events.subscribe".into()),
                 );
                 self.ipc.call("config.get", json!({}), Pending::ConfigGet);
+                self.ipc.console_sub = None;
+                self.sync_console_feed();
             }
             BridgeEvent::Disconnected(reason) => {
                 tracing::info!("neontvd not reachable ({reason}); running with local configuration")
@@ -132,13 +149,34 @@ impl Neon {
                         Err(e) => tracing::warn!("configuration from neontvd did not parse: {e}"),
                     },
                     (Some(Pending::ConfigGet), Err(e)) => tracing::warn!("config.get failed: {e}"),
+                    (Some(Pending::ConsoleSubscribe), Ok(v)) => {
+                        let id = v.get("subscription").and_then(Value::as_u64);
+                        self.ipc.console_sub = id.map(Some);
+                        // Bare Bones may have been left while we waited.
+                        self.sync_console_feed();
+                    }
+                    (Some(Pending::Stats), Ok(v)) => self.on_ipc_stats(&v),
+                    (Some(Pending::Console(method)), r) => {
+                        self.console_result(&method, r);
+                    }
                     (Some(Pending::Ignore(what)), Err(e)) => tracing::warn!("{what}: {e}"),
                     _ => {}
                 }
             }
-            BridgeEvent::Event(ev) if ev.topic == "config.changed" => self.apply_changes(&ev.data),
-            BridgeEvent::Event(_) => {}
+            BridgeEvent::Event(ev) => {
+                if self.console_active() && self.ipc.console_sub.is_some() {
+                    self.console.event(&ev.topic, &ev.data);
+                    self.dirty = true;
+                }
+                if ev.topic == "config.changed" {
+                    self.apply_changes(&ev.data);
+                }
+            }
             BridgeEvent::Call(req) => {
+                if self.console_active() && self.cfg.barebones.show_ipc_traffic {
+                    self.console.call(&req.method, req.params());
+                    self.dirty = true;
+                }
                 let Some(id) = req.id.clone() else {
                     let _ = self.call_local(&req.method, req.params(), None);
                     return;
@@ -181,6 +219,10 @@ impl Neon {
         self.cfg_value = serde_json::to_value(&self.cfg).expect("config serializes");
         let now = self.now();
         self.grid.reconfigure(&self.cfg, now);
+        // Theme packs, icon packs, fonts and frame settings hot-swap here.
+        if self.assets.reconfigure(&self.cfg) {
+            tracing::info!("assets reloaded (theme {:?}, icons {:?})", self.cfg.theme.pack, self.cfg.icons.pack);
+        }
         let (hotkeys, errors) = crate::hotkeys::Hotkeys::from_config(&self.cfg);
         for e in errors {
             tracing::warn!("hotkey {e}");
@@ -206,6 +248,66 @@ impl Neon {
         }
         self.configure_all();
         self.update_focus();
+        self.sync_console_feed();
+        self.dirty = true;
+    }
+
+    /// The Bare Bones console is showing.
+    pub fn console_active(&self) -> bool {
+        self.cfg.shell.home == neontv_config::schema::HomeSurface::Tty
+    }
+
+    /// Subscribe to every topic while the console shows bus traffic, and
+    /// drop the subscription otherwise.
+    fn sync_console_feed(&mut self) {
+        if !self.ipc.connected() {
+            return;
+        }
+        let want = self.console_active() && self.cfg.barebones.show_ipc_traffic;
+        match (want, self.ipc.console_sub) {
+            (true, None) => {
+                self.ipc.console_sub = Some(None);
+                self.ipc.call("events.subscribe", json!({"topics": ["**"]}), Pending::ConsoleSubscribe);
+            }
+            (false, Some(Some(id))) => {
+                self.ipc.console_sub = None;
+                self.ipc.call(
+                    "events.unsubscribe",
+                    json!({"subscription": id}),
+                    Pending::Ignore("events.unsubscribe".into()),
+                );
+            }
+            _ => {}
+        }
+    }
+
+    /// Run a line typed at the console.
+    pub fn console_command(&mut self, line: &str) {
+        use crate::console::{LineKind, parse_command};
+        self.dirty = true;
+        let (method, params) = match parse_command(line) {
+            Ok(c) => c,
+            Err(e) => return self.console.push(LineKind::Error, e),
+        };
+        match self.call_local(&method, &params, None) {
+            Local::Done(r) => self.console_result(&method, r),
+            Local::Deferred => self.console.push(LineKind::Result, format!("{method}: started")),
+            Local::NotLocal => {
+                if self.ipc.connected() {
+                    self.ipc.call(&method, params, Pending::Console(method.clone()));
+                } else {
+                    self.console.push(LineKind::Error, format!("{method}: neontvd is not running"));
+                }
+            }
+        }
+    }
+
+    fn console_result(&mut self, method: &str, r: Result<Value, RpcError>) {
+        use crate::console::{LineKind, compact};
+        match r {
+            Ok(v) => self.console.push(LineKind::Result, format!("{method} {}", compact(&v))),
+            Err(e) => self.console.push(LineKind::Error, format!("{method}: {}", e.message)),
+        }
         self.dirty = true;
     }
 
@@ -313,6 +415,14 @@ impl Neon {
                 Ok(out)
             }
             "grid.state" => Ok(self.state_json()),
+            "telemetry.get" => {
+                #[derive(Deserialize, Default)]
+                #[serde(default)]
+                struct P {
+                    history: bool,
+                }
+                params::<P>(p).map(|P { history }| self.telemetry_json(history))
+            }
             "channel.list" => Ok(self.channels_json()),
             "channel.open" => {
                 #[derive(Deserialize, Default)]

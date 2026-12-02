@@ -43,7 +43,7 @@ pub fn init(neon: &mut Neon, handle: &LoopHandle<'static, Neon>, width: i32, hei
         .insert_source(Timer::immediate(), move |_, _, neon| {
             let now = neon.now();
             let wants_shot = matches!(&neon.backend, Backend::Headless { screenshots } if !screenshots.is_empty());
-            if neon.dirty || neon.grid.animating(now) || wants_shot || first {
+            if render::needs_render(neon) || wants_shot || first {
                 let started = Instant::now();
                 let (elements, clear) = render::scene(neon, &mut renderer, 1.0, false);
                 match renderer.bind(&mut image) {

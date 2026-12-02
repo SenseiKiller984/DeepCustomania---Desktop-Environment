@@ -13,6 +13,7 @@ fn daemon(config: &str) -> (tempfile::TempDir, DaemonHandle) {
         socket: Some(dir.path().join("s.sock")),
         watch: Some(false),
         init_logging: false,
+        pack_root: Some(dir.path().join("packs")),
     };
     let d = DaemonHandle::spawn(opts).unwrap();
     (dir, d)
@@ -35,10 +36,13 @@ fn config_and_modes() {
     assert_eq!(stdout(&o).trim(), "grid.columns: 4 → 5");
     assert_eq!(stdout(&ctl(&d, &["config", "get", "grid.columns"])).trim(), "5");
     // Plain strings need no JSON quoting.
-    ctl(&d, &["theme", "set", "aurora"]);
-    assert_eq!(stdout(&ctl(&d, &["theme", "get"])).trim(), "aurora");
-    ctl(&d, &["icon-pack", "set", "crt-glow"]);
-    assert_eq!(stdout(&ctl(&d, &["config", "get", "icons.pack"])).trim(), "crt-glow");
+    ctl(&d, &["config", "set", "theme.overrides.accent", "#00e5ff"]);
+    assert_eq!(stdout(&ctl(&d, &["config", "get", "theme.overrides.accent"])).trim(), "#00e5ff");
+    // Packs: listing, and unknown packs are refused.
+    assert!(stdout(&ctl(&d, &["theme", "list"])).contains("* neon-default"));
+    assert!(stdout(&ctl(&d, &["icon-pack", "list"])).contains("neon-default"));
+    assert_eq!(ctl(&d, &["theme", "set", "no-such-theme"]).status.code(), Some(1));
+    assert!(ctl(&d, &["icon-pack", "set", "neon-default"]).status.success());
 
     let bad = ctl(&d, &["config", "set", "grid.rows", "99"]);
     assert_eq!(bad.status.code(), Some(1));

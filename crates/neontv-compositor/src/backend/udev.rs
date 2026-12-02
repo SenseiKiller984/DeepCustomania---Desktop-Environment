@@ -169,7 +169,7 @@ pub fn init(neon: &mut Neon, handle: &LoopHandle<'static, Neon>) -> anyhow::Resu
                     }
                     s.pending = false;
                 }
-                if neon.dirty || neon.grid.animating(neon.now()) {
+                if render::needs_render(neon) {
                     render(neon);
                 }
             }
@@ -225,7 +225,7 @@ pub fn init(neon: &mut Neon, handle: &LoopHandle<'static, Neon>) -> anyhow::Resu
         .insert_source(Timer::immediate(), |_, _, neon: &mut Neon| {
             let idle =
                 matches!(&neon.backend, Backend::Udev(d) if d.active && d.surface.as_ref().is_some_and(|s| !s.pending));
-            if idle && (neon.dirty || neon.grid.animating(neon.now())) {
+            if idle && render::needs_render(neon) {
                 render(neon);
             } else if let Some(o) = neon.output.clone() {
                 render::send_frames(neon, &o);

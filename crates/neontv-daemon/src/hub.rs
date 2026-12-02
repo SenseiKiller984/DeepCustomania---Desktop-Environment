@@ -5,6 +5,7 @@ use crate::jobs::{JobState, Jobs};
 use crate::logging::{self, LogHandle};
 use crate::server::{self, Limits};
 use crate::watch;
+use neontv_assets::pack::Kind;
 use neontv_config::docs;
 use neontv_config::engine::{Op, Outcome};
 use neontv_config::{ConfigEngine, ConfigError, ConfigPath, Layer, Scope, xdg};
@@ -111,6 +112,8 @@ struct Stats {
 pub struct Overrides {
     pub socket: Option<PathBuf>,
     pub watch: Option<bool>,
+    /// Where packs are installed (and searched first); default `$XDG_DATA_HOME/neontv`.
+    pub pack_root: Option<PathBuf>,
 }
 
 pub struct Hub {
@@ -221,6 +224,10 @@ pub const DAEMON_METHODS: &[&str] = &[
     m::THEME_SET,
     m::ICONS_GET,
     m::ICONS_SET,
+    m::THEME_LIST,
+    m::THEME_INSTALL,
+    m::ICONS_LIST,
+    m::ICONS_INSTALL,
     m::EVENTS_SUBSCRIBE,
     m::EVENTS_UNSUBSCRIBE,
     m::EVENTS_EMIT,
@@ -807,6 +814,10 @@ impl Hub {
                     .into()
             }
             m::THEME_SET => self.set_pack(req, "theme.pack").into(),
+            m::THEME_LIST => Ok(self.pack_list(Kind::Theme)).into(),
+            m::THEME_INSTALL => self.pack_install(req, Kind::Theme).into(),
+            m::ICONS_LIST => Ok(self.pack_list(Kind::Icons)).into(),
+            m::ICONS_INSTALL => self.pack_install(req, Kind::Icons).into(),
             m::ICONS_GET => {
                 Ok(json!({"pack": self.engine.config().icons.pack, "fallback": self.engine.config().icons.fallback}))
                     .into()
@@ -1046,6 +1057,41 @@ impl Hub {
             .collect::<Vec<_>>())
     }
 
+    fn install_root(&self, kind: Kind) -> PathBuf {
+        match &self.overrides.pack_root {
+            Some(root) => root.join(if kind == Kind::Theme { "themes" } else { "icons" }),
+            None => neontv_assets::pack::install_root(kind),
+        }
+    }
+
+    fn pack_dirs(&self, kind: Kind) -> Vec<PathBuf> {
+        let mut dirs = match kind {
+            Kind::Theme => neontv_assets::pack::theme_dirs(),
+            Kind::Icons => neontv_assets::pack::icon_dirs(&self.engine.config().icons.search_paths),
+        };
+        if self.overrides.pack_root.is_some() {
+            dirs.insert(0, self.install_root(kind));
+        }
+        dirs
+    }
+
+    fn pack_list(&self, kind: Kind) -> Value {
+        let active = match kind {
+            Kind::Theme => self.engine.config().theme.pack.clone(),
+            Kind::Icons => self.engine.config().icons.pack.clone(),
+        };
+        json!(
+            neontv_assets::pack::list(kind, &self.pack_dirs(kind))
+                .into_iter()
+                .map(|p| {
+                    let mut v = json!(p);
+                    v["active"] = json!(p.id == active);
+                    v
+                })
+                .collect::<Vec<_>>()
+        )
+    }
+
     fn set_pack(&mut self, req: &Request, key: &str) -> Result<Value, RpcError> {
         #[derive(Deserialize)]
         struct P {
@@ -1054,8 +1100,54 @@ impl Hub {
             persist: bool,
         }
         let p: P = params(req)?;
+        let kind = if key == "theme.pack" { Kind::Theme } else { Kind::Icons };
+        if neontv_assets::pack::find(kind, &p.pack, &self.pack_dirs(kind)).is_none() {
+            let available: Vec<String> =
+                neontv_assets::pack::list(kind, &self.pack_dirs(kind)).into_iter().map(|i| i.id).collect();
+            return Err(RpcError::new(
+                code::NOT_FOUND,
+                format!(
+                    "no {} pack {:?}; installed: {}",
+                    if kind == Kind::Theme { "theme" } else { "icon" },
+                    p.pack,
+                    available.join(", ")
+                ),
+            )
+            .with_data(json!({"available": available})));
+        }
         let set = Request::new(0, m::CONFIG_SET, json!({"path": key, "value": p.pack, "persist": p.persist}));
         self.config_set(&set)
+    }
+
+    fn pack_install(&mut self, req: &Request, kind: Kind) -> Result<Value, RpcError> {
+        #[derive(Deserialize)]
+        struct P {
+            path: PathBuf,
+            #[serde(default)]
+            activate: bool,
+        }
+        let p: P = params(req)?;
+        let src = xdg::expand(&p.path.to_string_lossy());
+        let info = neontv_assets::pack::install(kind, &src, &self.install_root(kind))
+            .map_err(|e| RpcError::new(code::IO_ERROR, e.to_string()))?;
+        tracing::info!("installed {:?} pack {} at {}", kind, info.id, info.path.display());
+        let mut out = json!({"installed": info});
+        if p.activate {
+            let key = if kind == Kind::Theme { "theme.pack" } else { "icons.pack" };
+            let set = Request::new(0, m::CONFIG_SET, json!({"path": key, "value": info.id}));
+            out["config"] = self.config_set(&set)?;
+        } else {
+            // A changed pack that is already active must be re-read.
+            let active = match kind {
+                Kind::Theme => &self.engine.config().theme.pack,
+                Kind::Icons => &self.engine.config().icons.pack,
+            };
+            if *active == info.id {
+                let topic = if kind == Kind::Theme { topic::THEME_CHANGED } else { topic::ICONS_CHANGED };
+                self.emit(topic, json!({"pack": info.id, "reinstalled": true}));
+            }
+        }
+        Ok(out)
     }
 
     fn subscribe(&mut self, conn: ConnId, req: &Request) -> Result<Value, RpcError> {

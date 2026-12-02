@@ -27,6 +27,8 @@ pub enum KeyAction {
     Home,
     /// Ctrl+Alt+F<n>: switch virtual terminal (udev backend).
     Vt(i32),
+    /// Typing at the Bare Bones console prompt.
+    Console(crate::console::ConsoleKey),
 }
 
 impl Neon {
@@ -180,6 +182,24 @@ impl Neon {
             if client_focus || mods.ctrl || mods.alt || mods.logo {
                 return FilterResult::Forward;
             }
+            // In Bare Bones mode typing goes to the console prompt; the
+            // navigation keys keep working while the prompt is empty.
+            if neon.console_active() {
+                use crate::console::ConsoleKey as C;
+                let typing = !neon.console.input.is_empty();
+                let key = match modified.as_str() {
+                    "return" | "kp_enter" if typing => Some(C::Submit),
+                    "backspace" if typing => Some(C::Backspace),
+                    "escape" if typing => Some(C::Clear),
+                    "space" if typing => Some(C::Char(' ')),
+                    "space" | "return" | "kp_enter" | "backspace" | "escape" | "tab" => None,
+                    _ => handle.modified_sym().key_char().filter(|c| !c.is_control()).map(C::Char),
+                };
+                if let Some(k) = key {
+                    neon.suppressed_keys.insert(code);
+                    return FilterResult::Intercept(KeyAction::Console(k));
+                }
+            }
             let nav = syms.iter().find_map(|s| match s.as_str() {
                 "left" => Some(KeyAction::Nav(Dir::Left)),
                 "right" => Some(KeyAction::Nav(Dir::Right)),
@@ -227,6 +247,11 @@ impl Neon {
             }
             KeyAction::Home => self.go_home(),
             KeyAction::Vt(n) => self.backend.change_vt(n),
+            KeyAction::Console(k) => {
+                if let Some(line) = self.console.key(k) {
+                    self.console_command(&line);
+                }
+            }
         }
         self.dirty = true;
     }

@@ -2,12 +2,14 @@
 //! binary is a thin wrapper around [`run`]).
 
 pub mod backend;
+pub mod console;
 pub mod handlers;
 pub mod hotkeys;
 pub mod input;
 pub mod ipc;
 pub mod render;
 pub mod state;
+pub mod telemetry;
 
 use clap::{Parser, ValueEnum};
 
@@ -145,6 +147,7 @@ pub fn run(args: Args) -> anyhow::Result<()> {
     tracing::info!("WAYLAND_DISPLAY={}", socket_name.to_string_lossy());
     println!("WAYLAND_DISPLAY={}", socket_name.to_string_lossy());
 
+    telemetry::start(&handle)?;
     neon.start_xwayland();
     for cmd in &args.exec {
         let argv: Vec<String> = cmd.split_whitespace().map(str::to_owned).collect();

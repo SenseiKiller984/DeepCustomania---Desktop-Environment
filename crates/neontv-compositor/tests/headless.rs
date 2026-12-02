@@ -65,6 +65,7 @@ fn compositor_end_to_end() {
         socket: Some(sock.clone()),
         watch: Some(false),
         init_logging: false,
+        pack_root: Some(dir.path().join("packs")),
     })
     .unwrap();
 

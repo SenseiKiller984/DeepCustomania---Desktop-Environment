@@ -1,0 +1,69 @@
+# The default NeonTV theme: dark violet, neon magenta and cyan.
+# Every key is documented in DOCS.md, section "Theme pack format".
+
+[theme]
+name = "Neon Default"
+version = "1.0.0"
+author = "NeonTV contributors"
+license = "CC0-1.0"
+variant = "dark"
+requires = ">=0.1"
+
+[palette]
+background = "#07060d"
+surface = "#12101c"
+surface_alt = "#1b1830"
+text = "#f2ecff"
+text_dim = "#9c94b8"
+accent = "#ff2bd6"
+accent_alt = "#00e5ff"
+tile_frame = "#3a3360"
+tile_glow = "#ff2bd6"
+tile_label = "#f2ecff"
+button = "#16132a"
+button_text = "#f2ecff"
+urgent = "#ff3860"
+warning = "#ffb020"
+success = "#39ff14"
+progress = "#00e5ff"
+progress_track = "#2a2545"
+selection = "#ff2bd655"
+cursor = "#00e5ff"
+
+[fonts]
+# Family names, first one installed wins; or a file inside fonts/.
+ui = "Inter, DejaVu Sans, sans-serif"
+title = "Inter Display, Inter, DejaVu Sans, sans-serif"
+label = "Inter, DejaVu Sans, sans-serif"
+
+[frame]
+# No image: NeonTV draws rounded frames from theme.frame.* settings.
+glow = "tile_glow"
+
+[buttons]
+
+[background]
+kind = "image"
+image = "backgrounds/grid.svg"
+
+[background.particles]
+count = 14
+color = "accent_alt"
+size = 160.0
+speed = 0.35
+
+[cursor]
+pointer = "cursor/pointer.svg"
+hotspot = [4.0, 3.0]
+
+[sounds]
+startup = "sounds/startup.wav"
+tile_hover = "sounds/tile_hover.wav"
+tile_select = "sounds/tile_select.wav"
+back = "sounds/back.wav"
+page_flip = "sounds/page_flip.wav"
+error = "sounds/error.wav"
+install_done = "sounds/install_done.wav"
+mode_switch = "sounds/mode_switch.wav"
+
+[music]

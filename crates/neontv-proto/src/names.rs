@@ -35,8 +35,12 @@ pub mod method {
 
     pub const THEME_GET: &str = "theme.get";
     pub const THEME_SET: &str = "theme.set";
+    pub const THEME_LIST: &str = "theme.list";
+    pub const THEME_INSTALL: &str = "theme.install";
     pub const ICONS_GET: &str = "icons.get";
     pub const ICONS_SET: &str = "icons.set";
+    pub const ICONS_LIST: &str = "icons.list";
+    pub const ICONS_INSTALL: &str = "icons.install";
 
     pub const EVENTS_SUBSCRIBE: &str = "events.subscribe";
     pub const EVENTS_UNSUBSCRIBE: &str = "events.unsubscribe";

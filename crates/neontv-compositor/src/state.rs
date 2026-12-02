@@ -109,6 +109,16 @@ pub struct Neon {
     pub hotkeys: Hotkeys,
     pub suppressed_keys: HashSet<Keycode>,
     pub painter: Painter,
+    /// Theme/icon/font assets, hot-swapped on config changes.
+    pub assets: neontv_assets::AssetEngine,
+    /// GPU copies of asset rasters.
+    pub textures: crate::render::Textures,
+    /// What the last frame showed (clock text, background animation).
+    pub visual: crate::render::Visual,
+    /// The Bare Bones console (bus traffic and command prompt).
+    pub console: crate::console::Console,
+    /// System telemetry for the Monitor channel and Advanced/Expert modes.
+    pub telemetry: crate::telemetry::Telemetry,
     pub ipc: Ipc,
     pub xwayland_display: Option<u32>,
     /// Something changed; the backend should render.
@@ -170,6 +180,9 @@ impl Neon {
         tracing::debug!("{} hotkeys", hotkeys.len());
         let cfg_value = serde_json::to_value(&cfg).expect("config serializes");
         let grid = GridState::new(&cfg, 1920.0, 1080.0);
+        let assets = neontv_assets::AssetEngine::new(&cfg);
+        let telemetry = crate::telemetry::Telemetry::new(cfg.telemetry.history_len);
+        tracing::info!("theme {:?} ({}), icons {:?}", cfg.theme.pack, assets.theme().display_name(), cfg.icons.pack);
         Self {
             start: Instant::now(),
             display_handle,
@@ -202,6 +215,11 @@ impl Neon {
             hotkeys,
             suppressed_keys: HashSet::new(),
             painter: Painter::default(),
+            assets,
+            textures: crate::render::Textures::default(),
+            visual: crate::render::Visual::default(),
+            console: crate::console::Console::default(),
+            telemetry,
             ipc,
             xwayland_display: None,
             dirty: true,
@@ -407,7 +425,8 @@ impl Neon {
     pub fn placements(&self, frame: &neontv_grid::Frame) -> Vec<Placed> {
         let mut out = Vec::new();
         let previews = self.cfg.grid.live_previews && self.cfg.shell.home != neontv_config::schema::HomeSurface::Tty;
-        let frame_w = self.cfg.theme.frame.width.max(0.0);
+        // Inset previews past the frame and its rounded corners.
+        let frame_w = self.cfg.theme.frame.width.max(0.0) + 0.3 * self.cfg.theme.frame.radius.max(0.0);
         if frame.grid_opacity > 0.0 && previews {
             for t in &frame.tiles {
                 let Some(ch) = t.channel.as_ref().and_then(|c| self.grid.channels.get(c)) else { continue };

@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#05040b"/>
+      <stop offset="0.55" stop-color="#0d0a1e"/>
+      <stop offset="1" stop-color="#140c2a"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.52" r="0.55">
+      <stop offset="0" stop-color="#ff2bd6" stop-opacity="0.22"/>
+      <stop offset="0.45" stop-color="#7a2bff" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#00e5ff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#00e5ff" stop-opacity="0.18"/>
+    </linearGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#sky)"/>
+  <rect width="1920" height="1080" fill="url(#glow)"/>
+  <g stroke="url(#fade)" stroke-width="1.5" fill="none">
+        <line x1="960" y1="560" x2="-1320" y2="1080"/>
+    <line x1="960" y1="560" x2="-1130" y2="1080"/>
+    <line x1="960" y1="560" x2="-940" y2="1080"/>
+    <line x1="960" y1="560" x2="-750" y2="1080"/>
+    <line x1="960" y1="560" x2="-560" y2="1080"/>
+    <line x1="960" y1="560" x2="-370" y2="1080"/>
+    <line x1="960" y1="560" x2="-180" y2="1080"/>
+    <line x1="960" y1="560" x2="10" y2="1080"/>
+    <line x1="960" y1="560" x2="200" y2="1080"/>
+    <line x1="960" y1="560" x2="390" y2="1080"/>
+    <line x1="960" y1="560" x2="580" y2="1080"/>
+    <line x1="960" y1="560" x2="770" y2="1080"/>
+    <line x1="960" y1="560" x2="960" y2="1080"/>
+    <line x1="960" y1="560" x2="1150" y2="1080"/>
+    <line x1="960" y1="560" x2="1340" y2="1080"/>
+    <line x1="960" y1="560" x2="1530" y2="1080"/>
+    <line x1="960" y1="560" x2="1720" y2="1080"/>
+    <line x1="960" y1="560" x2="1910" y2="1080"/>
+    <line x1="960" y1="560" x2="2100" y2="1080"/>
+    <line x1="960" y1="560" x2="2290" y2="1080"/>
+    <line x1="960" y1="560" x2="2480" y2="1080"/>
+    <line x1="960" y1="560" x2="2670" y2="1080"/>
+    <line x1="960" y1="560" x2="2860" y2="1080"/>
+    <line x1="960" y1="560" x2="3050" y2="1080"/>
+    <line x1="960" y1="560" x2="3240" y2="1080"/>
+    <line x1="0" y1="600" x2="1920" y2="600"/>
+    <line x1="0" y1="630" x2="1920" y2="630"/>
+    <line x1="0" y1="668" x2="1920" y2="668"/>
+    <line x1="0" y1="716" x2="1920" y2="716"/>
+    <line x1="0" y1="778" x2="1920" y2="778"/>
+    <line x1="0" y1="858" x2="1920" y2="858"/>
+    <line x1="0" y1="960" x2="1920" y2="960"/>
+    <line x1="0" y1="1080" x2="1920" y2="1080"/>
+  </g>
+</svg>

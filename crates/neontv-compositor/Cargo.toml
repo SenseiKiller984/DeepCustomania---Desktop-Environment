@@ -21,6 +21,8 @@ neontv-proto.workspace = true
 neontv-ipc.workspace = true
 neontv-config.workspace = true
 neontv-grid.workspace = true
+neontv-assets = { workspace = true, features = ["render"] }
+neontv-telemetry.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 libc.workspace = true

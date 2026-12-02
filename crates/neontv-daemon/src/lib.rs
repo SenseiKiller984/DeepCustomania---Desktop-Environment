@@ -30,11 +30,13 @@ pub struct Options {
     pub watch: Option<bool>,
     /// Install the global tracing subscriber.
     pub init_logging: bool,
+    /// Install packs here instead of `$XDG_DATA_HOME/neontv` (tests).
+    pub pack_root: Option<PathBuf>,
 }
 
 impl Options {
     pub fn discover() -> Self {
-        Self { sources: Sources::discover(), socket: None, watch: None, init_logging: true }
+        Self { sources: Sources::discover(), socket: None, watch: None, init_logging: true, pack_root: None }
     }
 }
 
@@ -44,7 +46,7 @@ pub async fn run(opts: Options, shutdown: impl Future<Output = ()>, signals: boo
     let engine = ConfigEngine::load(opts.sources.clone());
     let log = if opts.init_logging { logging::init(&engine.config().general.log_level) } else { None };
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let overrides = Overrides { socket: opts.socket.clone(), watch: opts.watch };
+    let overrides = Overrides { socket: opts.socket.clone(), watch: opts.watch, pack_root: opts.pack_root.clone() };
     let mut hub = Hub::new(tx.clone(), engine, overrides, log)
         .map_err(|e| anyhow::anyhow!("cannot listen on {}: {e}", resolve_socket(opts.socket.as_ref(), "").display()))?;
 

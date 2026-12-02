@@ -1,0 +1,11 @@
+[pack]
+name = "Neon Default"
+version = "1.0.0"
+author = "NeonTV contributors"
+license = "CC0-1.0"
+inherits = ["hicolor"]
+sizes = [16, 24, 32, 48, 64, 128, 256]
+
+[aliases]
+# Channel ids and button names map onto the shell glyphs.
+"neontv-terminal-app" = "neontv-terminal"
