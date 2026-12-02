@@ -86,8 +86,8 @@ impl CompositorHandler for Neon {
             let _ = xdg.send_configure();
         }
 
-        // Layer surfaces.
-        if let Some(output) = self.output.clone() {
+        // Layer surfaces (on whichever screen they are).
+        for output in self.all_outputs() {
             let mut map = layer_map_for_output(&output);
             if map.layer_for_surface(surface, WindowSurfaceType::TOPLEVEL).is_some() {
                 let initial_sent = with_states(surface, |s| {
@@ -101,6 +101,7 @@ impl CompositorHandler for Neon {
                 }
                 drop(map);
                 self.update_focus();
+                break;
             }
         }
     }
@@ -292,7 +293,7 @@ impl WlrLayerShellHandler for Neon {
     }
 
     fn layer_destroyed(&mut self, surface: WlrLayerSurface) {
-        if let Some(output) = self.output.clone() {
+        for output in self.all_outputs() {
             let mut map = layer_map_for_output(&output);
             let found = map.layers().find(|l| l.layer_surface() == &surface).cloned();
             if let Some(layer) = found {

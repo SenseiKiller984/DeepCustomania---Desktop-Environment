@@ -189,6 +189,16 @@ impl Neon {
         self.protocols.lock.locked
     }
 
+    /// The lock surface for one output.
+    pub fn lock_surface_for(&self, output: &Output) -> Option<WlSurface> {
+        self.protocols
+            .lock
+            .surfaces
+            .iter()
+            .find(|(s, o)| s.alive() && o.as_ref() == Some(output))
+            .map(|(s, _)| s.wl_surface().clone())
+    }
+
     /// The lock surface shown on the primary screen, which gets input.
     pub fn lock_surface(&self) -> Option<WlSurface> {
         let alive = || self.protocols.lock.surfaces.iter().filter(|(s, _)| s.alive());

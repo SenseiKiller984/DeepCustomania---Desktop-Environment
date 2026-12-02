@@ -135,6 +135,25 @@ fn options_end_to_end() {
         (r["value"] == 1.5).then_some(())
     });
 
+    // The screen arrangement: the compositor's screens, and their settings
+    // saved under display.outputs.
+    let s = wait_until("screens listed", || {
+        let s = c.call("settings.state", Value::Null).ok()?;
+        (!s["screens"].as_array()?.is_empty()).then_some(s)
+    });
+    assert_eq!(s["screens"][0]["name"], "HEADLESS-1");
+    assert_eq!(s["screens"][0]["primary"], true);
+    assert!(c.call("settings.screen", json!({"output": "NOPE", "key": "scale", "value": "2"})).is_err());
+    c.call("settings.screen", json!({"output": "HEADLESS-1", "key": "scale", "value": "1.25"})).unwrap();
+    wait_until("scale saved", || {
+        let text = std::fs::read_to_string(&file).ok()?;
+        (text.contains("[display.outputs.HEADLESS-1]") && text.contains("scale = 1.25")).then_some(())
+    });
+    wait_until("scale applied", || {
+        let l = c.call("display.list", Value::Null).ok()?;
+        (l["outputs"][0]["scale"] == 1.25).then_some(())
+    });
+
     // Back to the item pages.
     let s = c.call("settings.back", Value::Null).unwrap();
     assert!(s["item"].is_null());

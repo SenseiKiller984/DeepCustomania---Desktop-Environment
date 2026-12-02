@@ -237,13 +237,57 @@ section! {
         pub scale: f64,
         /// Rotation / flip.
         pub transform: Transform,
-        /// Place outputs left-to-right automatically; when false `x`/`y` are used. Reserved for extended layouts: the other screens currently mirror the primary.
+        /// With `display.layout = "extend"`: place this screen to the right of the others automatically; when false `x`/`y` are used.
         #[default = true]
         pub auto_position: bool,
-        /// Layout x position in logical pixels (reserved for extended layouts).
+        /// Layout x position in logical pixels (extended layouts).
         pub x: i32,
-        /// Layout y position in logical pixels (reserved for extended layouts).
+        /// Layout y position in logical pixels (extended layouts).
         pub y: i32,
+        /// With `display.layout = "extend"`: the channel this (non-primary) screen shows full screen; empty shows the background and the clock.
+        pub channel: String,
+    }
+}
+
+choice! {
+    pub enum ScreenLayout {
+        /// Every screen shows the primary's picture, scaled to fit.
+        #[default]
+        Mirror,
+        /// Screens sit side by side (`display.outputs.<name>.x`/`y`); the pointer moves between them and each non-primary screen shows its own channel.
+        Extend,
+    }
+}
+
+choice! {
+    pub enum NightSchedule {
+        /// Warm all the time while enabled.
+        #[default]
+        Always,
+        /// Warm between `from` and `to` (local time), easing in and out over `transition_min`.
+        Times,
+    }
+}
+
+section! {
+    /// Warmer colours in the evening (DRM gamma ramps; a tint where the backend has none).
+    pub struct NightLight {
+        /// Turn night light on.
+        pub enabled: bool,
+        /// Colour temperature when warm, in kelvin (6500 is neutral).
+        #[default = 3500]
+        pub temperature: u32,
+        /// When it is warm.
+        pub schedule: NightSchedule,
+        /// Start of the warm period (`HH:MM`).
+        #[default = "20:00"]
+        pub from: String,
+        /// End of the warm period (`HH:MM`).
+        #[default = "07:00"]
+        pub to: String,
+        /// Minutes to ease between neutral and warm.
+        #[default = 30]
+        pub transition_min: u32,
     }
 }
 
@@ -260,8 +304,12 @@ section! {
         pub vrr: Vrr,
         /// Per-output overrides keyed by connector name.
         pub outputs: BTreeMap<String, OutputConfig>,
-        /// Connector shown as the main screen (`HDMI-A-1`); empty picks the first connected one. The other screens mirror it, scaled to fit.
+        /// Connector shown as the main screen (`HDMI-A-1`); empty picks the first connected one. It carries the channel grid.
         pub primary: String,
+        /// How several screens are used.
+        pub layout: ScreenLayout,
+        /// Night light.
+        pub night_light: NightLight,
     }
 }
 

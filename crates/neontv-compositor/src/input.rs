@@ -53,10 +53,14 @@ impl Neon {
 
     pub fn pointer_motion_to(&mut self, pos: Point<f64, Logical>, time: u32) {
         self.activity();
-        let size = self.output_size();
-        let pos: Point<f64, Logical> =
-            (pos.x.clamp(0.0, f64::from(size.w - 1).max(0.0)), pos.y.clamp(0.0, f64::from(size.h - 1).max(0.0))).into();
+        let pos = self.clamp_to_screens(pos);
         self.pointer_location = pos;
+        // Crossing onto or off an extended screen moves the keyboard too.
+        let screen = self.screen_at(pos).map(|s| s.name.clone());
+        if screen != self.active_screen {
+            self.active_screen = screen;
+            self.update_focus();
+        }
         let now = self.now();
         self.grid.pointer(neontv_grid::Point::new(pos.x, pos.y), now);
         let under = self.surface_under(pos);

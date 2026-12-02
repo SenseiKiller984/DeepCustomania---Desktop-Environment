@@ -14,6 +14,7 @@ pub enum Extra {
     Modes,
     Hotkeys,
     System,
+    Displays,
 }
 
 /// An Options item.
@@ -35,10 +36,10 @@ const ITEMS: &[Item] = &[
         id: "display",
         title: "Display",
         glyph: "▣",
-        hint: "Aspect, scale, outputs",
+        hint: "Screens, arrangement, night light",
         prefixes: &["display"],
-        exclude: &[],
-        extra: Extra::None,
+        exclude: &["display.outputs"],
+        extra: Extra::Displays,
     },
     Item {
         id: "audio",

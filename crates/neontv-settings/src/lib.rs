@@ -9,11 +9,12 @@
 //! scripts and tests.
 
 pub mod catalog;
+pub mod screens;
 
 mod ui {
     slint::slint! {
         #[edition = "1.19"]
-        export { OptionsWindow, ItemTile, Row, PackCard, ModeCard, Pair, Palette } from "../ui/options.slint";
+        export { OptionsWindow, ItemTile, Row, PackCard, ModeCard, Pair, Palette, ScreenBox, Choice } from "../ui/options.slint";
     }
 }
 
@@ -55,6 +56,7 @@ enum Pending {
     Keys,
     Packs,
     Modes,
+    Displays,
     Info(&'static str),
     Set(String),
     Ignore(String),
@@ -79,6 +81,9 @@ pub struct Options {
     numbers: BTreeMap<String, Value>,
     number_timer: slint::Timer,
     initial_item: Option<String>,
+    /// `display.list` from the compositor, and the selected screen.
+    displays: Value,
+    screen_sel: Option<String>,
 }
 
 impl std::fmt::Debug for Options {
@@ -113,6 +118,8 @@ pub fn main_with_args(args: Args) -> anyhow::Result<()> {
         numbers: BTreeMap::new(),
         number_timer: slint::Timer::default(),
         initial_item: args.item,
+        displays: Value::Null,
+        screen_sel: None,
     });
     wire(&ui);
     with_app::<Options, _>(Options::refresh);
@@ -142,6 +149,17 @@ fn wire(ui: &OptionsWindow) {
     ui.on_pick_mode(|m| go(|o| o.pick_mode(&m)));
     ui.on_play_cue(|c| go(|o| o.play_cue(&c)));
     ui.on_action(|a| go(|o| o.action(&a)));
+    ui.on_pick_screen(|n| go(|o| o.pick_screen(&n)));
+    ui.on_move_screen(|n, x, y| go(|o| o.move_screen_canvas(&n, f64::from(x), f64::from(y))));
+    ui.on_screen_set(|n, k, v| {
+        go(|o| {
+            if let Err(e) = o.screen_set(&n, &k, &v) {
+                o.status = e;
+            }
+            o.refresh();
+        })
+    });
+    ui.on_identify(|| go(Options::identify));
 }
 
 fn pairs(list: &[(String, String)]) -> ModelRc<ui::Pair> {
@@ -163,7 +181,7 @@ impl App for Options {
                 self.calls.introduce(
                     "neontv-settings",
                     Some("settings"),
-                    &["config.changed", "theme.changed", "icons.changed", "mode.changed"],
+                    &["config.changed", "theme.changed", "icons.changed", "mode.changed", "display.changed"],
                     Pending::Ignore,
                 );
                 let _ = self.calls.call("config.get", json!({}), Pending::Config);
@@ -192,6 +210,7 @@ impl App for Options {
                     }
                 }
                 "theme.changed" | "icons.changed" => self.load_extra(),
+                "display.changed" if self.item.is_some_and(|i| i.extra == Extra::Displays) => self.load_extra(),
                 _ => {}
             },
             BridgeEvent::Call(req) => {
@@ -234,6 +253,7 @@ impl Options {
             Pending::Keys => self.keys = v.as_array().cloned().unwrap_or_default(),
             Pending::Packs => self.packs = v.as_array().cloned().unwrap_or_default(),
             Pending::Modes => self.modes = v.as_array().cloned().unwrap_or_default(),
+            Pending::Displays => self.displays = v,
             Pending::Info(what) => {
                 self.info.insert(what, v);
             }
@@ -279,7 +299,156 @@ impl Options {
                     let _ = self.calls.call(method, Value::Null, Pending::Info(what));
                 }
             }
+            Extra::Displays => {
+                let _ = self.calls.call("display.list", Value::Null, Pending::Displays);
+            }
             Extra::None | Extra::Sounds | Extra::Hotkeys => {}
+        }
+    }
+
+    // ───────────────────────────── screens ─────────────────────────────
+
+    fn screen_list(&self) -> Vec<screens::ScreenInfo> {
+        screens::parse(&self.displays)
+    }
+
+    fn extend(&self) -> bool {
+        self.displays["layout"] == "extend"
+    }
+
+    fn selected_screen(&self) -> Option<screens::ScreenInfo> {
+        let list = self.screen_list();
+        let name = self.screen_sel.clone();
+        list.iter()
+            .find(|s| Some(&s.name) == name.as_ref())
+            .or_else(|| list.iter().find(|s| s.primary))
+            .or_else(|| list.first())
+            .cloned()
+    }
+
+    /// Set several keys at once and save them.
+    fn apply_keys(&mut self, sets: Vec<(String, Value)>, what: &str) {
+        let ops: Vec<Value> = sets.iter().map(|(p, v)| json!({"op": "set", "path": p, "value": v})).collect();
+        let paths: Vec<&String> = sets.iter().map(|(p, _)| p).collect();
+        let _ = self.calls.call("config.apply", json!({"ops": ops}), Pending::Set(what.to_owned()));
+        let _ = self.calls.call("config.save", json!({"paths": paths}), Pending::Ignore("config.save".into()));
+    }
+
+    fn pick_screen(&mut self, name: &str) {
+        self.screen_sel = Some(name.to_owned());
+        self.refresh();
+    }
+
+    /// A screen dropped at canvas `(cx, cy)`: snap it and fix every
+    /// screen's position.
+    pub fn move_screen_canvas(&mut self, name: &str, cx: f64, cy: f64) {
+        let list = self.screen_list();
+        let (canvas, _) = screens::Canvas::fit(&list, self.extend());
+        let (x, y) = canvas.to_screen(cx, cy);
+        self.move_screen(name, x, y);
+    }
+
+    pub fn move_screen(&mut self, name: &str, x: f64, y: f64) {
+        if !self.extend() {
+            self.status = "Screens mirror each other; switch to Extend to arrange them".into();
+            return;
+        }
+        let list = self.screen_list();
+        let Some(me) = list.iter().find(|s| s.name == name && s.active) else { return };
+        let others: Vec<(f64, f64, f64, f64)> =
+            list.iter().filter(|s| s.active && s.name != name).map(|s| (s.x, s.y, s.w, s.h)).collect();
+        let (x, y) = screens::snap(x, y, me.w, me.h, &others);
+        let mut sets = Vec::new();
+        for s in list.iter().filter(|s| s.active) {
+            let (sx, sy) = if s.name == name { (x, y) } else { (s.x, s.y) };
+            let at = format!("display.outputs.{}", s.name);
+            sets.push((format!("{at}.auto_position"), json!(false)));
+            sets.push((format!("{at}.x"), json!(sx.round() as i64)));
+            sets.push((format!("{at}.y"), json!(sy.round() as i64)));
+        }
+        self.screen_sel = Some(name.to_owned());
+        self.apply_keys(sets, &format!("{name} position"));
+    }
+
+    /// One setting of a screen (or the layout).
+    pub fn screen_set(&mut self, name: &str, key: &str, value: &str) -> Result<(), String> {
+        let at = format!("display.outputs.{name}");
+        let set = match key {
+            "layout" => ("display.layout".to_owned(), json!(value)),
+            "primary" => ("display.primary".to_owned(), json!(name)),
+            "mode" => (format!("{at}.mode"), json!(value)),
+            "transform" => (format!("{at}.transform"), json!(value)),
+            "scale" => (format!("{at}.scale"), json!(value.parse::<f64>().map_err(|e| e.to_string())?)),
+            "enabled" => (format!("{at}.enabled"), json!(value == "true")),
+            "channel" => (format!("{at}.channel"), json!(value.trim())),
+            other => return Err(format!("unknown screen setting {other:?}")),
+        };
+        self.screen_sel = Some(name.to_owned());
+        self.apply_keys(vec![set], &format!("{name} {key}"));
+        Ok(())
+    }
+
+    fn identify(&mut self) {
+        let _ = self.calls.call("display.identify", json!({"seconds": 4}), Pending::Ignore("display.identify".into()));
+    }
+
+    fn screens_to_ui(&self, ui: &OptionsWindow) {
+        let list = self.screen_list();
+        let extend = self.extend();
+        let sel = self.selected_screen();
+        let (canvas, pos) = screens::Canvas::fit(&list, extend);
+        let boxes: Vec<ui::ScreenBox> = list
+            .iter()
+            .zip(&pos)
+            .enumerate()
+            .map(|(i, (s, p))| {
+                let (cx, cy) = canvas.to_canvas(p.0, p.1);
+                ui::ScreenBox {
+                    name: s.name.as_str().into(),
+                    label: format!("{}  {}", i + 1, s.name).into(),
+                    x: cx as f32,
+                    y: cy as f32,
+                    w: (s.w * canvas.scale) as f32,
+                    h: (s.h * canvas.scale) as f32,
+                    primary: s.primary,
+                    active: s.active,
+                    selected: sel.as_ref().is_some_and(|x| x.name == s.name),
+                    draggable: extend && s.active,
+                }
+            })
+            .collect();
+        ui.set_screens(model(boxes));
+        ui.set_screen_extend(extend);
+        let choice =
+            |label: &str, value: &str, current: bool| ui::Choice { label: label.into(), value: value.into(), current };
+        match &sel {
+            Some(s) => {
+                ui.set_screen_name(s.name.as_str().into());
+                ui.set_screen_info(s.info.as_str().into());
+                ui.set_screen_enabled(s.enabled);
+                ui.set_screen_primary(s.primary);
+                ui.set_screen_channel(s.channel.as_str().into());
+                let any_current = s.modes.iter().any(|m| m.2);
+                ui.set_screen_modes(model(
+                    s.modes.iter().map(|(l, v, c)| choice(l, v, *c || (!any_current && v == "preferred"))).collect(),
+                ));
+                ui.set_screen_rotations(model(
+                    [("Normal", "normal"), ("90°", "90"), ("180°", "180"), ("270°", "270"), ("Flipped", "flipped")]
+                        .iter()
+                        .map(|(l, v)| choice(l, v, s.transform == *v))
+                        .collect(),
+                ));
+                ui.set_screen_scales(model(
+                    ["1", "1.25", "1.5", "1.75", "2", "2.5", "3"]
+                        .iter()
+                        .map(|v| choice(&format!("{v}×"), v, (v.parse::<f64>().unwrap_or(0.0) - s.scale).abs() < 0.01))
+                        .collect(),
+                ));
+            }
+            None => {
+                ui.set_screen_name("".into());
+                ui.set_screen_info("No screens reported (is the compositor running?)".into());
+            }
         }
     }
 
@@ -533,6 +702,7 @@ impl Options {
             Extra::Modes => "modes",
             Extra::Hotkeys => "hotkeys",
             Extra::System => "system",
+            Extra::Displays => "displays",
         };
         ui.set_extra(extra.into());
         ui.set_packs(model(self.pack_cards()));
@@ -572,6 +742,9 @@ impl Options {
         ui.set_actions(model(actions));
         let rows: Vec<ui::Row> = self.rows().iter().map(to_ui_row).collect();
         ui.set_rows(model(rows));
+        if item.extra == Extra::Displays {
+            self.screens_to_ui(&ui);
+        }
     }
 
     fn state_json(&self) -> Value {
@@ -585,6 +758,8 @@ impl Options {
             "packs": self.packs.iter().map(|p| json!({"id": p["id"], "active": p["active"]})).collect::<Vec<_>>(),
             "modes": self.modes.iter().map(|m| json!({"name": m["name"], "active": m["active"]})).collect::<Vec<_>>(),
             "pairs": self.info_pairs(),
+            "screens": self.screen_list().iter().map(|s| json!({"name": s.name, "x": s.x, "y": s.y, "active": s.active, "primary": s.primary, "info": s.info})).collect::<Vec<_>>(),
+            "screen": self.selected_screen().map(|s| s.name),
         })
     }
 
@@ -625,6 +800,33 @@ impl Options {
                     return Err(RpcError::new(code::NOT_FOUND, format!("{path} is not on the open item")));
                 }
                 self.set(&path, value);
+            }
+            "settings.screen" => {
+                #[derive(Deserialize, Default)]
+                #[serde(default)]
+                struct S {
+                    output: String,
+                    key: Option<String>,
+                    value: Option<Value>,
+                    x: Option<f64>,
+                    y: Option<f64>,
+                }
+                let s: S = neontv_ui::params(params)?;
+                if !self.screen_list().iter().any(|x| x.name == s.output) {
+                    return Err(RpcError::new(code::NOT_FOUND, format!("no screen {:?}", s.output)));
+                }
+                match (s.key, s.x, s.y) {
+                    (Some(k), _, _) => {
+                        let v = match s.value {
+                            Some(Value::String(v)) => v,
+                            Some(v) => v.to_string(),
+                            None => String::new(),
+                        };
+                        self.screen_set(&s.output, &k, &v).map_err(RpcError::invalid_params)?;
+                    }
+                    (None, Some(x), Some(y)) => self.move_screen(&s.output, x, y),
+                    _ => self.pick_screen(&s.output),
+                }
             }
             _ => return Err(RpcError::method_not_found(method)),
         }

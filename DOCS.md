@@ -142,7 +142,7 @@ Processes started through `process.spawn` get `NEONTV_SOCKET` pointing at the ru
 |---|---|---|
 | `udev` | A real session from a TTY: DRM/KMS output, libinput devices, a libseat session (seatd or logind) | `neontv-compositor --backend udev` |
 | `winit` | A window inside an existing Wayland or X11 desktop, for development | `neontv-compositor --backend winit` |
-| `headless` | Software rendering into memory, for tests, CI and screenshots; input is driven over IPC | `neontv-compositor --backend headless --size 1920x1080` |
+| `headless` | Software rendering into memory, for tests, CI and screenshots; input is driven over IPC. Several sizes make several screens (`HEADLESS-1`, `HEADLESS-2`, …) | `neontv-compositor --backend headless --size 1920x1080,1280x1024` |
 
 In a real session `neontv-session` starts it ([15.1](#151-the-session-launcher)). `--backend auto` (the default) picks winit when `WAYLAND_DISPLAY` or `DISPLAY` is set and udev otherwise. Other flags: `--socket-name` (Wayland socket name), `--ipc-socket`, `--no-ipc`, `--config` (used until neontvd answers), and `--exec CMD` (repeatable) to start programs once ready.
 
@@ -200,9 +200,10 @@ In focus mode, keyboard and pointer go to the channel's windows. The back button
 | Clipboard | wl_data_device (drag and drop), primary selection, wlr data-control (clipboard managers) |
 | Input | cursor-shape, pointer constraints and relative pointer (games, emulators, remote desktops), keyboard-shortcuts-inhibit (the focused client gets every key, hotkeys included) |
 | Session | ext-session-lock ([4.12](#412-locking-and-idle)), ext-idle-notify, idle-inhibit |
+| Colour | wlr-gamma-control ([4.11](#411-screens-neondisplays)) |
 | Capture | wlr-screencopy for shm buffers ([4.13](#413-screen-capture)) |
 
-Not yet: screencopy into dmabufs, ext-image-copy-capture, tablets, extended (side-by-side) screen layouts ([4.11](#411-screens)).
+Not yet: screencopy into dmabufs, ext-image-copy-capture, tablets.
 
 ### 4.6 Shell visuals
 
@@ -243,9 +244,18 @@ With `cursor.gamepad.enabled`, the first pad whose name contains `cursor.gamepad
 
 The compositor starts `session.autostart` programs once neontvd's configuration has arrived (or after 3 s without neontvd), each after its `delay_ms`, with the session environment. `restart` is `never`, `on_failure` (a non-zero exit) or `always`; a program that exits five times within a minute is given up on. Adding an entry starts it; removing one stops it (SIGTERM); and autostarted programs are stopped when the compositor exits, even on a crash. The default entries start the sound service and the polkit agent ([15.3](#153-administrator-prompts-polkit)). `session.autostart` lists them with their state.
 
-### 4.11 Screens
+### 4.11 Screens (NeonDisplays)
 
-On the udev backend every connected display lights up, unless `display.outputs.<connector>.enabled` is off. The **primary** screen (`display.primary`, a connector name such as `HDMI-A-1`; empty: the first one found) carries the shell; every other screen mirrors it, scaled to fit with bars on the short sides. Each screen takes its mode (`preferred`, `WIDTHxHEIGHT` or `WIDTHxHEIGHT@HZ`, the closest refresh winning), `transform` and, on the primary, `scale` (0: `display.default_scale`) from `display.outputs.<connector>`. Changes apply live, and plugging or unplugging a display re-runs the setup. Clients see each screen as its own `wl_output`, so layer-shell bars and lock screens can use every screen. `auto_position`, `x` and `y` are kept for extended layouts, which are not implemented yet.
+Every connected display lights up (headless: every `--size`), unless `display.outputs.<connector>.enabled` is off. The **primary** screen (`display.primary`, a connector name such as `HDMI-A-1`; empty: the first one found) carries the channel grid. Each screen takes its mode (`preferred`, `WIDTHxHEIGHT` or `WIDTHxHEIGHT@HZ`, the closest refresh winning), `transform` and `scale` (0: `display.default_scale`) from `display.outputs.<connector>`. Changes apply live, and plugging or unplugging a display re-runs the setup. Clients see each screen as its own `wl_output` with its position (xdg-output), so layer-shell bars and lock screens can use every screen; windows get `wl_surface.enter` and their preferred fractional scale (wp-fractional-scale) from the screen they show on.
+
+`display.layout` chooses how screens work together:
+
+* **`mirror`** (default): every other screen shows the primary's picture, scaled to fit with bars on the short sides.
+* **`extend`**: screens sit side by side. A screen with `auto_position` off sits at its `x`/`y` (logical pixels); an automatic primary anchors at (0, 0) and other automatic screens go to the right of everything placed. The pointer moves across them (and stays on them), and the keyboard follows it: on a non-primary screen it goes to that screen's channel or exclusive layer surfaces. Each non-primary screen shows the channel named by `display.outputs.<connector>.channel` full screen — its windows are sized to the screen and keep their grid tile as a live preview, and opening that channel from the grid moves the pointer there — or, without one, the background and a large clock.
+
+**Night light** (`display.night_light`) warms the colours: `temperature` (kelvin, 6500 neutral) `always` while `enabled`, or between `from` and `to` easing over `transition_min` (`schedule = "times"`). It loads gamma ramps into each CRTC on the DRM backend, tints the picture on the nested backend, and records the ramps on the headless one. Tools that speak **wlr-gamma-control** (redshift, gammastep, wlsunset) take over a screen's ramps until they let go; one at a time per screen.
+
+The Options channel's Display item arranges screens graphically ([13](#13-options-channel)); `display.list` and `display.identify` are the IPC side.
 
 ### 4.12 Locking and idle
 
@@ -255,7 +265,7 @@ The compositor tracks activity itself. With no input for `session.idle.dim_after
 
 ### 4.13 Screen capture
 
-`compositor.screenshot {"path", "cursor"?}` saves a PNG of the primary screen on every backend, upright and with the shader background, by rendering the scene once more into an offscreen buffer. Clients capture with wlr-screencopy (grim, wf-recorder, OBS with wlrobs): whole screens or regions, `copy` (the next frame, at once) and `copy_with_damage` (waits for a change), into XRGB8888/ARGB8888 shm buffers, in the screen's buffer orientation as the protocol specifies.
+`compositor.screenshot {"path", "cursor"?, "output"?}` saves a PNG of the primary screen (or the named one) on every backend, upright and with the shader background, by rendering the scene once more into an offscreen buffer. Clients capture with wlr-screencopy (grim, wf-recorder, OBS with wlrobs): whole screens or regions, `copy` (the next frame, at once) and `copy_with_damage` (waits for a change), into XRGB8888/ARGB8888 shm buffers, in the screen's buffer orientation as the protocol specifies.
 
 ## 5. Configuration engine
 
@@ -401,10 +411,19 @@ Outputs, aspect ratio, safe area and scaling.
 | `display.outputs.<name>.mode` | string | `"preferred"` | `preferred`, or `WIDTHxHEIGHT@REFRESH` such as `2560x1440@144`. |
 | `display.outputs.<name>.scale` | float | `0.0` | Scale factor; 0 uses `display.default_scale`. |
 | `display.outputs.<name>.transform` | enum | `"normal"` | Rotation / flip. Values: `normal`, `90`, `180`, `270`, `flipped`, `flipped_90`, `flipped_180`, `flipped_270`. |
-| `display.outputs.<name>.auto_position` | boolean | `true` | Place outputs left-to-right automatically; when false `x`/`y` are used. Reserved for extended layouts: the other screens currently mirror the primary. |
-| `display.outputs.<name>.x` | integer | `0` | Layout x position in logical pixels (reserved for extended layouts). |
-| `display.outputs.<name>.y` | integer | `0` | Layout y position in logical pixels (reserved for extended layouts). |
-| `display.primary` | string | `""` | Connector shown as the main screen (`HDMI-A-1`); empty picks the first connected one. The other screens mirror it, scaled to fit. |
+| `display.outputs.<name>.auto_position` | boolean | `true` | With `display.layout = "extend"`: place this screen to the right of the others automatically; when false `x`/`y` are used. |
+| `display.outputs.<name>.x` | integer | `0` | Layout x position in logical pixels (extended layouts). |
+| `display.outputs.<name>.y` | integer | `0` | Layout y position in logical pixels (extended layouts). |
+| `display.outputs.<name>.channel` | string | `""` | With `display.layout = "extend"`: the channel this (non-primary) screen shows full screen; empty shows the background and the clock. |
+| `display.primary` | string | `""` | Connector shown as the main screen (`HDMI-A-1`); empty picks the first connected one. It carries the channel grid. |
+| `display.layout` | enum | `"mirror"` | How several screens are used. Values: `mirror` (Every screen shows the primary's picture, scaled to fit), `extend` (Screens sit side by side (`display.outputs.<name>.x`/`y`); the pointer moves between them and each non-primary screen shows its own channel). |
+| **`display.night_light`** | table | | Night light. |
+| `display.night_light.enabled` | boolean | `false` | Turn night light on. |
+| `display.night_light.temperature` | integer | `3500` | Colour temperature when warm, in kelvin (6500 is neutral). Range 1000–10000. |
+| `display.night_light.schedule` | enum | `"always"` | When it is warm. Values: `always` (Warm all the time while enabled), `times` (Warm between `from` and `to` (local time), easing in and out over `transition_min`). |
+| `display.night_light.from` | string | `"20:00"` | Start of the warm period (`HH:MM`). |
+| `display.night_light.to` | string | `"07:00"` | End of the warm period (`HH:MM`). |
+| `display.night_light.transition_min` | integer | `30` | Minutes to ease between neutral and warm. Range 0–240. |
 
 #### `[render]`
 
@@ -1014,6 +1033,8 @@ Clients can publish their own topics with `events.emit`. Topics in the daemon's 
 | `compositor.frame` | `fps`, `avg_ms`, `max_ms`, once a second while `telemetry.enabled` |
 | `session.locked` | `locked` — a locker locked or unlocked the session |
 | `session.idle` | `dimmed`, `blanked` — `session.idle` dimmed, blanked or woke the screen |
+| `display.changed` | `layout`, `screens: [{name, x, y, w, h, primary, mirror, channel}]` — the screens or their arrangement changed |
+| `display.night_light` | `temperature`, `strength` — night light's temperature changed |
 | `telemetry.sample` | as `telemetry.get` (without histories), every sample while `telemetry.enabled` |
 
 The sound service publishes `sound.spectrum` (`bands`: 0–1 per band, `audio.visualizer.fps` times a second while the visualiser is leased).
@@ -1024,7 +1045,7 @@ A component claims a namespace with `provider.register {"namespace": "grid"}`. C
 
 Reserved namespaces: `neontv`, `config`, `mode`, `events`, `provider`, `pkg`, `process`, `theme`, `icons`, `client`, `ipc`.
 
-`neontv-compositor` provides `grid`, `channel`, `window`, `compositor`, `session` and `telemetry`; `neontv-sound` provides `sound`; and while they run, `neontv-store` provides `store`, `neontv-settings` `settings`, `neontv-files` `files` and the password prompt `polkit` (see [7.5](#75-method-reference)). The default hotkeys and corner buttons call them.
+`neontv-compositor` provides `grid`, `channel`, `window`, `compositor`, `session`, `telemetry` and `display`; `neontv-sound` provides `sound`; and while they run, `neontv-store` provides `store`, `neontv-settings` `settings`, `neontv-files` `files` and the password prompt `polkit` (see [7.5](#75-method-reference)). The default hotkeys and corner buttons call them.
 
 ### 7.5 Method reference
 
@@ -1115,11 +1136,13 @@ A `Package` is `{id, backend, name, version, description, repo, installed, insta
 | `channel.open` | `channel`, or `page` + `slot` | `channel`; starts its `exec` when it has no window |
 | `channel.close` | – | `true` (back to the grid) |
 | `channel.move` | `channel`, `page`, `slot` | `true`; swaps with whatever is there |
-| `window.list` | – | windows with `id`, `app_id`, `title`, `channel`, `presentation`, `geometry` |
+| `window.list` | – | windows with `id`, `app_id`, `title`, `channel`, `presentation`, `geometry`, `focused`, `screen` (the extended screen it shows on) |
 | `window.close` | `id` (default: the focused window) | `true` (asks the client to close) |
 | `window.focus` | `id` | `true`; opens its channel with that window on top |
 | `compositor.state` | – | `backend`, `wayland_display`, `xwayland_display`, output size, counts, `ipc`, `locked`, `shader` (`path` asked for, `active`, `error`) |
-| `compositor.screenshot` | `path`, `cursor` (default false) | `path`, `width`, `height` (answered after the next frame; every backend) |
+| `compositor.screenshot` | `path`, `cursor` (default false), `output` (default the primary) | `path`, `width`, `height` (answered after the next frame; every backend) |
+| `display.list` | – | `layout`, `night_light` (`enabled`, `temperature`, `tint`), `outputs: [{name, make, model, physical_mm, enabled, active, primary, mirror, x, y, width, height, scale, transform, mode, modes: [{width, height, refresh, preferred}], channel, gamma}]` (`gamma`: `client`, `night_light` or null) |
+| `display.identify` | `seconds` (default 3) | shows each screen's number and name on it; `screens` |
 | `compositor.pointer` | `x`, `y` | synthetic pointer motion; returns position and hover |
 | `compositor.click` | `x`?, `y`?, `button`? | synthetic click |
 | `compositor.key` | `codes`: evdev key codes | synthetic key presses (pressed in order, released in reverse); returns `view`, `selection`, `mode` |
@@ -1159,6 +1182,7 @@ The synthetic input methods exist for automation and tests (the headless backend
 | `settings.back` | – | back to the item pages |
 | `settings.page` | `page` | shows an item page (0-based) |
 | `settings.set` | `path`, `value` | sets a key of the open item, applied live and saved (`NOT_FOUND` for keys not on it) |
+| `settings.screen` | `output`, and `key` + `value` (`layout`, `primary`, `mode`, `transform`, `scale`, `enabled`, `channel`) or `x` + `y` (move, snapping to the other screens' edges) | as the Display item's screen panel; the state includes `screens` and `screen` |
 
 **Storage** (provided by `neontv-files` while it runs, see [14](#14-storage-channel))
 
@@ -1476,7 +1500,8 @@ The built-in `neon-default` pack provides every shell glyph and inherits `hicolo
 
 | Item | What it edits |
 |---|---|
-| Display, Audio, Input, Gamepad, Pointer, Homebrew Store, Storage, Telemetry, Hotkeys, Sounds | every key under its sections: toggles, choice chips, sliders with steps and ranges, text fields, colours, and raw JSON for lists and maps |
+| Display | the screens drawn to scale: drag them into place (Extend; edges snap together and every position is saved), pick one to set its resolution and refresh, rotation, scale, whether it is on, primary, and the channel it shows; Mirror/Extend and *Identify*; plus the other `display.*` keys, night light included |
+| Audio, Input, Gamepad, Pointer, Homebrew Store, Storage, Telemetry, Hotkeys, Sounds | every key under its sections: toggles, choice chips, sliders with steps and ranges, text fields, colours, and raw JSON for lists and maps |
 | Theme, Icons | the installed packs as cards (click to switch live), accent colour swatches (`theme.overrides.accent` and the tile glow), and the related keys |
 | Sounds | plays each cue to try it |
 | Modes | the six modes as cards; picking one switches live and saves `general.mode` |

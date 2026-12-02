@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Namespaces the compositor answers for.
-pub const NAMESPACES: &[&str] = &["grid", "channel", "window", "compositor", "session", "telemetry"];
+pub const NAMESPACES: &[&str] = &["grid", "channel", "window", "compositor", "session", "telemetry", "display"];
 
 #[derive(Debug)]
 enum Pending {
@@ -272,7 +272,8 @@ impl Neon {
             keyboard.change_repeat_info(kb.repeat_rate as i32, kb.repeat_delay as i32);
         }
         if display_changed {
-            crate::backend::udev::reconfigure(self);
+            crate::backend::reconfigure(self);
+            self.update_night_light();
         }
         self.configure_all();
         self.update_focus();
@@ -388,14 +389,18 @@ impl Neon {
     }
 
     fn windows_json(&self) -> Value {
+        let focus = self.seat.get_keyboard().and_then(|k| k.current_focus());
         json!(
             self.windows
                 .iter()
                 .map(|(id, e)| {
                     let g = e.window.geometry();
+                    let focused =
+                        focus.as_ref().is_some_and(|f| e.window.toplevel().is_some_and(|t| t.wl_surface() == f));
+                    let screen = e.channel.as_deref().and_then(|c| self.screen_of_channel(c)).map(|s| s.name.clone());
                     json!({
                         "id": id.0, "app_id": e.info.app_id, "title": e.info.title, "channel": e.channel,
-                        "presentation": e.presentation, "assigned": e.assigned,
+                        "presentation": e.presentation, "assigned": e.assigned, "focused": focused, "screen": screen,
                         "geometry": {"x": g.loc.x, "y": g.loc.y, "w": g.size.w, "h": g.size.h},
                     })
                 })
@@ -614,10 +619,20 @@ impl Neon {
                     path: PathBuf,
                     #[serde(default)]
                     cursor: bool,
+                    #[serde(default)]
+                    output: Option<String>,
                 }
                 match serde_json::from_value::<P>(p.clone()) {
-                    Ok(P { path, cursor }) => {
-                        self.screencopy.screenshots.push(crate::screencopy::ScreenshotRequest { path, cursor, reply });
+                    Ok(P { output: Some(o), .. }) if !self.all_outputs().iter().any(|x| x.name() == o) => {
+                        Err(RpcError::new(code::NOT_FOUND, format!("no screen {o:?}")))
+                    }
+                    Ok(P { path, cursor, output }) => {
+                        self.screencopy.screenshots.push(crate::screencopy::ScreenshotRequest {
+                            path,
+                            cursor,
+                            output,
+                            reply,
+                        });
                         self.dirty = true;
                         return Local::Deferred;
                     }
@@ -625,6 +640,19 @@ impl Neon {
                 }
             }
             "session.autostart" => Ok(self.autostart.to_json()),
+            "display.list" => Ok(self.display_list()),
+            "display.identify" => {
+                #[derive(Deserialize, Default)]
+                #[serde(default)]
+                struct P {
+                    seconds: Option<f64>,
+                }
+                params::<P>(p).map(|P { seconds }| {
+                    self.displays.identify_until_ms = self.now() + seconds.unwrap_or(3.0).clamp(0.5, 30.0) * 1000.0;
+                    self.dirty = true;
+                    json!({"screens": self.all_outputs().iter().map(|o| o.name()).collect::<Vec<_>>()})
+                })
+            }
             "compositor.console" => {
                 #[derive(Deserialize, Default)]
                 #[serde(default)]

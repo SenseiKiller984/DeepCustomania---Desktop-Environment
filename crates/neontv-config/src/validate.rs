@@ -167,6 +167,14 @@ fn check(c: &Config) -> Checker {
             k.fail(format!("{at}.mode"), format!("expected \"preferred\" or WIDTHxHEIGHT[@HZ], got {:?}", out.mode));
         }
     }
+    let nl = &c.display.night_light;
+    k.range("display.night_light.temperature", f64::from(nl.temperature), 1000.0, 10000.0);
+    k.range("display.night_light.transition_min", f64::from(nl.transition_min), 0.0, 240.0);
+    for (key, v) in [("from", &nl.from), ("to", &nl.to)] {
+        if parse_hhmm(v).is_none() {
+            k.fail(format!("display.night_light.{key}"), format!("expected HH:MM, got {v:?}"));
+        }
+    }
 
     // theme
     k.range("theme.dim_unfocused", c.theme.dim_unfocused, 0.0, 1.0);
@@ -366,6 +374,13 @@ pub fn parse_output_mode(s: &str) -> Option<(u32, u32, Option<f64>)> {
     };
     let (w, h) = size.split_once('x')?;
     Some((w.trim().parse().ok()?, h.trim().parse().ok()?, refresh))
+}
+
+/// Minutes after midnight for `HH:MM`.
+pub fn parse_hhmm(s: &str) -> Option<u32> {
+    let (h, m) = s.trim().split_once(':')?;
+    let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+    (h < 24 && m < 60).then_some(h * 60 + m)
 }
 
 #[cfg(test)]

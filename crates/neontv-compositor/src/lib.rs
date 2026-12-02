@@ -4,6 +4,7 @@
 pub mod autostart;
 pub mod backend;
 pub mod console;
+pub mod displays;
 pub mod gamepad;
 pub mod handlers;
 pub mod hotkeys;
@@ -50,8 +51,8 @@ pub enum BackendKind {
 pub struct Args {
     #[arg(long, value_enum, default_value = "auto")]
     pub backend: BackendKind,
-    /// Output size for the headless backend.
-    #[arg(long, default_value = "1920x1080", value_name = "WxH")]
+    /// Screen size for the headless backend; several (`1920x1080,1280x1024`) make several screens.
+    #[arg(long, default_value = "1920x1080", value_name = "WxH[,WxH…]")]
     pub size: String,
     /// Wayland socket name (default: the first free wayland-N).
     #[arg(long, value_name = "NAME")]
@@ -134,8 +135,8 @@ pub fn run(args: Args) -> anyhow::Result<()> {
 
     match args.backend {
         BackendKind::Headless => {
-            let (w, h) = parse_size(&args.size)?;
-            backend::headless::init(&mut neon, &handle, w, h)?;
+            let sizes = args.size.split(',').map(parse_size).collect::<anyhow::Result<Vec<_>>>()?;
+            backend::headless::init(&mut neon, &handle, &sizes)?;
         }
         BackendKind::Winit => backend::winit::init(&mut neon, &handle)?,
         BackendKind::Udev => backend::udev::init(&mut neon, &handle)?,
@@ -158,6 +159,7 @@ pub fn run(args: Args) -> anyhow::Result<()> {
     neon.autostart.reconcile(&neon.cfg.session.autostart.clone());
     autostart::start(&handle)?;
     protocols::start(&handle)?;
+    displays::start(&handle)?;
     neon.start_xwayland();
     for cmd in &args.exec {
         let argv: Vec<String> = cmd.split_whitespace().map(str::to_owned).collect();

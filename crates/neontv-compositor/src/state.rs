@@ -96,7 +96,12 @@ pub struct Neon {
     pub popups: PopupManager,
     pub seat: Seat<Neon>,
 
+    /// The primary screen's output (the one carrying the shell).
     pub output: Option<Output>,
+    /// Every screen, primary first (`display.*`).
+    pub screens: Vec<crate::outputs::Screen>,
+    /// The extended screen the pointer is on, if any.
+    pub active_screen: Option<String>,
     pub backend: Backend,
 
     pub cfg: Config,
@@ -135,6 +140,7 @@ pub struct Neon {
     /// Session lock, idle, activation, constraints and other protocols.
     pub protocols: crate::protocols::Protocols,
     pub screencopy: crate::screencopy::Screencopy,
+    pub displays: crate::displays::Displays,
     pub ipc: Ipc,
     pub xwayland_display: Option<u32>,
     /// Something changed; the backend should render.
@@ -175,6 +181,7 @@ impl Neon {
         let primary_selection_state = PrimarySelectionState::new::<Self>(dh);
         let protocols = crate::protocols::Protocols::new(dh, loop_handle.clone(), &primary_selection_state);
         let screencopy = crate::screencopy::Screencopy::new(dh);
+        let displays = crate::displays::Displays::new(dh);
         let viewporter_state = ViewporterState::new::<Self>(dh);
         let mut seat: Seat<Self> = seat_state.new_wl_seat(dh, "seat0");
         let kb = &cfg.input.keyboard;
@@ -229,6 +236,8 @@ impl Neon {
             windows: BTreeMap::new(),
             next_window: 1,
             pointer_location: (0.0, 0.0).into(),
+            screens: Vec::new(),
+            active_screen: None,
             cursor_status: CursorImageStatus::default_named(),
             hotkeys,
             suppressed_keys: HashSet::new(),
@@ -247,6 +256,7 @@ impl Neon {
             autostart: crate::autostart::Supervisor::default(),
             protocols,
             screencopy,
+            displays,
             ipc,
             xwayland_display: None,
             dirty: true,
@@ -272,6 +282,72 @@ impl Neon {
         self.output = Some(output);
         self.configure_all();
         self.dirty = true;
+    }
+
+    /// Take a new screen table (primary first) from the backend.
+    pub fn set_screens(&mut self, screens: Vec<crate::outputs::Screen>) {
+        let Some(p) = screens.first() else {
+            self.screens.clear();
+            return;
+        };
+        let primary = p.output.clone();
+        let size: Size<i32, Logical> = (p.rect.w.round() as i32, p.rect.h.round() as i32).into();
+        let changed = self.screens != screens;
+        self.screens = screens;
+        if self.output.as_ref() != Some(&primary) || self.output_size() != size {
+            self.set_output(primary, size);
+        }
+        for s in &self.screens {
+            layer_map_for_output(&s.output).arrange();
+        }
+        if changed {
+            self.configure_all();
+            let list: Vec<serde_json::Value> = self
+                .screens
+                .iter()
+                .map(|s| serde_json::json!({"name": s.name, "x": s.rect.x, "y": s.rect.y, "w": s.rect.w, "h": s.rect.h, "primary": s.primary, "mirror": s.mirror, "channel": s.channel}))
+                .collect();
+            self.ipc.emit("display.changed", serde_json::json!({"layout": self.cfg.display.layout, "screens": list}));
+        }
+        let pos = self.clamp_to_screens(self.pointer_location);
+        self.pointer_location = pos;
+        self.dirty = true;
+    }
+
+    /// Every output in use, primary first.
+    pub fn all_outputs(&self) -> Vec<Output> {
+        if self.screens.is_empty() {
+            return self.output.iter().cloned().collect();
+        }
+        self.screens.iter().map(|s| s.output.clone()).collect()
+    }
+
+    /// The extended (non-primary, non-mirror) screen at `pos`.
+    pub fn screen_at(&self, pos: Point<f64, Logical>) -> Option<&crate::outputs::Screen> {
+        self.screens.iter().find(|s| !s.primary && !s.mirror && s.rect.contains(neontv_grid::Point::new(pos.x, pos.y)))
+    }
+
+    /// The extended screen showing channel `ch`.
+    pub fn screen_of_channel(&self, ch: &str) -> Option<&crate::outputs::Screen> {
+        self.screens.iter().find(|s| !s.mirror && s.channel.as_deref() == Some(ch))
+    }
+
+    /// Keep a pointer position on some screen (the nearest one).
+    pub fn clamp_to_screens(&self, pos: Point<f64, Logical>) -> Point<f64, Logical> {
+        let size = self.output_size();
+        let mut rects = vec![neontv_grid::Rect::new(0.0, 0.0, f64::from(size.w), f64::from(size.h))];
+        rects.extend(self.screens.iter().filter(|s| !s.primary && !s.mirror).map(|s| s.rect));
+        let clamp = |r: &neontv_grid::Rect| -> Point<f64, Logical> {
+            (pos.x.clamp(r.x, (r.x + r.w - 1.0).max(r.x)), pos.y.clamp(r.y, (r.y + r.h - 1.0).max(r.y))).into()
+        };
+        rects
+            .iter()
+            .map(clamp)
+            .min_by(|a, b| {
+                let d = |p: &Point<f64, Logical>| (p.x - pos.x).powi(2) + (p.y - pos.y).powi(2);
+                d(a).total_cmp(&d(b))
+            })
+            .unwrap_or(pos)
     }
 
     /// The session is locked or a system prompt is up: the shell itself
@@ -443,9 +519,16 @@ impl Neon {
         let Some(toplevel) = entry.window.toplevel() else { return };
         let l = &self.grid.layout;
         let prompt = self.prompts.contains(&id);
+        // A channel on an extended screen fills that screen.
+        let on_screen: Option<Size<i32, Logical>> = entry
+            .channel
+            .as_deref()
+            .and_then(|c| self.screen_of_channel(c))
+            .map(|s| (s.rect.w.round() as i32, s.rect.h.round() as i32).into());
         let size: Option<Size<i32, Logical>> = match entry.presentation {
             // Prompts pick their own size.
             _ if prompt => None,
+            Presentation::Focus if on_screen.is_some() => on_screen,
             Presentation::Focus => Some((l.focus_rect.w.round() as i32, l.focus_rect.h.round() as i32).into()),
             Presentation::Overlay if entry.info.parent.is_none() => {
                 Some((l.overlay_rect.w.round() as i32, l.overlay_rect.h.round() as i32).into())
@@ -457,7 +540,8 @@ impl Neon {
             Decorations::Client => DecoMode::ClientSide,
             _ => DecoMode::ServerSide,
         };
-        let bounds: Size<i32, Logical> = (l.focus_rect.w.round() as i32, l.focus_rect.h.round() as i32).into();
+        let bounds: Size<i32, Logical> =
+            on_screen.unwrap_or_else(|| (l.focus_rect.w.round() as i32, l.focus_rect.h.round() as i32).into());
         toplevel.with_pending_state(|s| {
             s.size = size;
             s.bounds = Some(bounds);
@@ -476,6 +560,21 @@ impl Neon {
                 }
             }
         });
+        // The screen it shows on: output enter/leave and the preferred
+        // fractional scale follow it.
+        let screen_out = entry.channel.as_deref().and_then(|c| self.screen_of_channel(c)).map(|s| s.output.clone());
+        let target = screen_out.or_else(|| self.output.clone());
+        if let Some(o) = target {
+            use smithay::desktop::space::SpaceElement;
+            for other in self.all_outputs().iter().filter(|x| **x != o) {
+                entry.window.output_leave(other);
+            }
+            entry.window.output_enter(&o, entry.window.geometry());
+            let scale = o.current_scale().fractional_scale();
+            smithay::wayland::compositor::with_states(toplevel.wl_surface(), |states| {
+                smithay::wayland::fractional_scale::with_fractional_scale(states, |fs| fs.set_preferred_scale(scale));
+            });
+        }
         if toplevel.is_initial_configure_sent() {
             toplevel.send_pending_configure();
         } else {
@@ -574,7 +673,12 @@ impl Neon {
     /// Topmost interactive surface under a point, with the surface origin.
     pub fn surface_under(&self, pos: Point<f64, Logical>) -> Option<(WlSurface, Point<f64, Logical>)> {
         if self.locked() {
-            // Lock surfaces cover the output; nothing else gets input.
+            // Lock surfaces cover their output; nothing else gets input.
+            if let Some(scr) = self.screen_at(pos)
+                && let Some(s) = self.lock_surface_for(&scr.output)
+            {
+                return Some((s, Point::from((scr.rect.x, scr.rect.y))));
+            }
             return self.lock_surface().map(|s| (s, Point::from((0.0, 0.0))));
         }
         if let Some(id) = self.prompts.last() {
@@ -586,6 +690,9 @@ impl Neon {
                 .window
                 .surface_under(pos - origin, WindowSurfaceType::ALL)
                 .map(|(s, sp)| (s, sp.to_f64() + origin));
+        }
+        if let Some(scr) = self.screen_at(pos) {
+            return self.screen_surface_under(scr, pos);
         }
         let output = self.output.as_ref()?;
         let map = layer_map_for_output(output);
@@ -617,6 +724,39 @@ impl Neon {
         None
     }
 
+    /// What is under `pos` on an extended screen: its layer surfaces and
+    /// its channel's windows, topmost first.
+    fn screen_surface_under(
+        &self,
+        scr: &crate::outputs::Screen,
+        pos: Point<f64, Logical>,
+    ) -> Option<(WlSurface, Point<f64, Logical>)> {
+        let base = Point::<f64, Logical>::from((scr.rect.x, scr.rect.y));
+        let local = pos - base;
+        let map = layer_map_for_output(&scr.output);
+        let layer_hit = |layers: &[WlrLayer]| {
+            layers.iter().find_map(|layer| {
+                let l = map.layer_under(*layer, local)?;
+                let geo = map.layer_geometry(l).unwrap_or_default();
+                l.surface_under(local - geo.loc.to_f64(), WindowSurfaceType::ALL)
+                    .map(|(s, p)| (s, (p + geo.loc).to_f64() + base))
+            })
+        };
+        if let Some(hit) = layer_hit(&[WlrLayer::Overlay, WlrLayer::Top]) {
+            return Some(hit);
+        }
+        if let Some(ch) = scr.channel.as_deref().and_then(|c| self.grid.channels.get(c)) {
+            for id in ch.overlays.iter().rev().chain(ch.windows.iter().rev()) {
+                let Some(e) = self.windows.get(id) else { continue };
+                let origin = base - e.window.geometry().loc.to_f64();
+                if let Some((s, sp)) = e.window.surface_under(pos - origin, WindowSurfaceType::ALL) {
+                    return Some((s, sp.to_f64() + origin));
+                }
+            }
+        }
+        layer_hit(&[WlrLayer::Bottom, WlrLayer::Background])
+    }
+
     /// The window that should have keyboard focus.
     fn wanted_focus(&self) -> Option<WlSurface> {
         if self.locked() {
@@ -624,6 +764,23 @@ impl Neon {
         }
         if let Some(id) = self.prompts.last() {
             return self.windows.get(id)?.window.toplevel().map(|t| t.wl_surface().clone());
+        }
+        // On an extended screen: its exclusive layers, then its channel.
+        if let Some(scr) = self.active_screen.as_deref().and_then(|n| self.screens.iter().find(|s| s.name == n)) {
+            let map = layer_map_for_output(&scr.output);
+            for layer in [WlrLayer::Overlay, WlrLayer::Top] {
+                if let Some(l) = map
+                    .layers_on(layer)
+                    .find(|l| l.cached_state().keyboard_interactivity == KeyboardInteractivity::Exclusive)
+                {
+                    return Some(l.wl_surface().clone());
+                }
+            }
+            if let Some(ch) = scr.channel.as_deref().and_then(|c| self.grid.channels.get(c))
+                && let Some(id) = ch.overlays.last().or(ch.windows.last())
+            {
+                return self.windows.get(id)?.window.toplevel().map(|t| t.wl_surface().clone());
+            }
         }
         if let Some(output) = &self.output {
             let map = layer_map_for_output(output);
@@ -687,6 +844,17 @@ impl Neon {
             && let Err(e) = self.spawn(&ch.exec)
         {
             tracing::warn!("cannot start {:?} for channel {id}: {e}", ch.exec);
+        }
+        // A channel living on an extended screen opens there: the pointer
+        // and the keyboard go to that screen.
+        if let Some(scr) = self.screen_of_channel(id).cloned() {
+            let centre: Point<f64, Logical> = (scr.rect.x + scr.rect.w / 2.0, scr.rect.y + scr.rect.h / 2.0).into();
+            self.active_screen = Some(scr.name.clone());
+            self.pointer_motion_to(centre, self.now() as u32);
+            self.ipc.emit("channel.opened", serde_json::json!({"channel": id, "kind": ch.kind, "screen": scr.name}));
+            self.update_focus();
+            self.dirty = true;
+            return Ok(());
         }
         let now = self.now();
         self.grid.open(id, now);

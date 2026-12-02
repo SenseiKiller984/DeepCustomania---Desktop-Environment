@@ -6,6 +6,7 @@ use neontv_config::Sources;
 use neontv_daemon::{DaemonHandle, Options};
 use neontv_ipc::Client;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
@@ -26,6 +27,10 @@ use wayland_protocols::ext::session_lock::v1::client::{
     ext_session_lock_manager_v1::ExtSessionLockManagerV1,
     ext_session_lock_surface_v1::{self, ExtSessionLockSurfaceV1},
     ext_session_lock_v1::{self, ExtSessionLockV1},
+};
+use wayland_protocols_wlr::gamma_control::v1::client::{
+    zwlr_gamma_control_manager_v1::ZwlrGammaControlManagerV1,
+    zwlr_gamma_control_v1::{self, ZwlrGammaControlV1},
 };
 use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_frame_v1::{self, ZwlrScreencopyFrameV1},
@@ -75,6 +80,9 @@ struct St {
     configure: Option<(u32, u32, u32)>,
     idled: u32,
     resumed: u32,
+    /// Gamma ramp sizes and failures, by control number.
+    gamma_size: HashMap<u8, u32>,
+    gamma_failed: Vec<u8>,
 }
 
 impl Dispatch<WlRegistry, GlobalListContents> for St {
@@ -98,6 +106,26 @@ delegate_noop!(St: ignore WlSurface);
 delegate_noop!(St: ZwlrScreencopyManagerV1);
 delegate_noop!(St: ExtSessionLockManagerV1);
 delegate_noop!(St: ExtIdleNotifierV1);
+delegate_noop!(St: ZwlrGammaControlManagerV1);
+
+impl Dispatch<ZwlrGammaControlV1, u8> for St {
+    fn event(
+        st: &mut Self,
+        _: &ZwlrGammaControlV1,
+        event: zwlr_gamma_control_v1::Event,
+        n: &u8,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwlr_gamma_control_v1::Event::GammaSize { size } => {
+                st.gamma_size.insert(*n, size);
+            }
+            zwlr_gamma_control_v1::Event::Failed => st.gamma_failed.push(*n),
+            _ => {}
+        }
+    }
+}
 
 impl Dispatch<ZwlrScreencopyFrameV1, ()> for St {
     fn event(
@@ -240,6 +268,31 @@ fn capture_lock_and_idle() {
     let copier: ZwlrScreencopyManagerV1 = globals.bind(&qh, 1..=3, ()).unwrap();
     let locker: ExtSessionLockManagerV1 = globals.bind(&qh, 1..=1, ()).unwrap();
     let notifier: ExtIdleNotifierV1 = globals.bind(&qh, 1..=1, ()).unwrap();
+    let gammas: ZwlrGammaControlManagerV1 = globals.bind(&qh, 1..=1, ()).unwrap();
+
+    // ── gamma control: one client per screen; ramps are recorded headless.
+    let g1 = gammas.get_gamma_control(&output, &qh, 1);
+    pump(&mut q, &mut st, "gamma size", |s| s.gamma_size.contains_key(&1) || !s.gamma_failed.is_empty());
+    assert_eq!(st.gamma_size.get(&1), Some(&256));
+    let g2 = gammas.get_gamma_control(&output, &qh, 2);
+    pump(&mut q, &mut st, "second control refused", |s| s.gamma_failed.contains(&2));
+    g2.destroy();
+    let ramp_file = dir.path().join("ramps");
+    let ramps: Vec<u8> = (0..3u16).flat_map(|_| (0..256u16).flat_map(|i| (i * 200).to_ne_bytes())).collect();
+    std::fs::write(&ramp_file, &ramps).unwrap();
+    g1.set_gamma(std::fs::File::open(&ramp_file).unwrap().as_fd());
+    q.roundtrip(&mut st).unwrap();
+    let list = wait_until("client ramps", || {
+        let l = c.call("display.list", Value::Null).ok()?;
+        (l["outputs"][0]["gamma"] == "client").then_some(l)
+    });
+    assert_eq!(list["outputs"][0]["name"], "HEADLESS-1");
+    g1.destroy();
+    q.roundtrip(&mut st).unwrap();
+    wait_until("released", || {
+        let l = c.call("display.list", Value::Null).ok()?;
+        (l["outputs"][0]["gamma"] != "client").then_some(())
+    });
 
     // ── screencopy: the copied frame matches `compositor.screenshot`.
     let frame = copier.capture_output(0, &output, &qh, ());

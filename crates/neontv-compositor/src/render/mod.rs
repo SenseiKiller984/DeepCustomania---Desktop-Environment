@@ -34,7 +34,7 @@ use smithay::output::Output;
 use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 use smithay::wayland::shell::wlr_layer::Layer as WlrLayer;
 use std::any::Any;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
 
 smithay::backend::renderer::element::render_elements! {
@@ -124,20 +124,28 @@ fn kind_icon(kind: ChannelKind) -> &'static str {
 type PaintItem = (Id, CommitCounter, Rectangle<i32, Physical>, [u32; 4]);
 
 /// Solid-colour elements with stable ids, so unchanged shapes cause no damage.
+/// Several screens draw different scenes in one frame, so shapes and slot
+/// ids live for this many scenes after their last use.
+const KEEP_SCENES: u64 = 8;
+
 #[derive(Debug, Default)]
 pub struct Painter {
     items: HashMap<String, PaintItem>,
-    used: HashSet<String>,
+    /// Key → the scene it was last drawn in.
+    used: HashMap<String, u64>,
+    generation: u64,
 }
 
 impl Painter {
     fn begin(&mut self) {
-        self.used.clear();
+        self.generation += 1;
     }
 
     fn end(&mut self) {
+        let g = self.generation;
+        self.used.retain(|_, at| g - *at < KEEP_SCENES);
         let used = &self.used;
-        self.items.retain(|k, _| used.contains(k));
+        self.items.retain(|k, _| used.contains_key(k));
     }
 
     fn rect(&mut self, key: String, geo: Rectangle<i32, Physical>, color: Rgba) -> Option<SolidColorRenderElement> {
@@ -151,7 +159,7 @@ impl Painter {
             entry.2 = geo;
             entry.3 = bits;
         }
-        self.used.insert(key);
+        self.used.insert(key, self.generation);
         Some(SolidColorRenderElement::new(entry.0.clone(), geo, entry.1, premul(color), Kind::Unspecified))
     }
 }
@@ -171,7 +179,8 @@ struct Store<T: smithay::backend::renderer::Texture> {
 pub struct Textures {
     store: Option<Box<dyn Any>>,
     ids: HashMap<String, (Id, u64)>,
-    used: HashSet<String>,
+    /// Slot key → the scene it was last drawn in.
+    used: HashMap<String, u64>,
     frame: u64,
 }
 
@@ -198,6 +207,8 @@ pub struct Visual {
     pub shader_bg: bool,
     /// Where the last scene wanted its background (none when covered).
     pub bg_rect: Option<Rect>,
+    /// When an extended screen last drew an animated background (ms).
+    pub screens_animated_ms: f64,
 }
 
 /// Renderers the shell is drawn with, and what their scenes are made of
@@ -307,6 +318,16 @@ pub fn needs_render(neon: &Neon) -> bool {
     if neon.visual.animated && now - neon.visual.last_anim_ms >= BACKGROUND_FRAME_MS {
         return true;
     }
+    // `display.identify` labels, until just after they expire.
+    if now < neon.displays.identify_until_ms + 100.0 && neon.displays.identify_until_ms > 0.0 {
+        return true;
+    }
+    // Extended screens keep animating while the primary shows a channel.
+    if now - neon.visual.screens_animated_ms < 2.0 * BACKGROUND_FRAME_MS + 1000.0
+        && now - neon.visual.last_anim_ms >= BACKGROUND_FRAME_MS
+    {
+        return true;
+    }
     let grid_visible = neon.grid.frame(now).grid_opacity > 0.001;
     match clock_text(neon) {
         Some((time, hidden, date)) if grid_visible => neon.visual.clock != clock_key(&time, hidden, &date),
@@ -322,7 +343,7 @@ where
     painter: &'a mut Painter,
     store: &'a mut Store<R::TextureId>,
     ids: &'a mut HashMap<String, (Id, u64)>,
-    used: &'a mut HashSet<String>,
+    used: &'a mut HashMap<String, u64>,
     frame_no: u64,
     scale: f64,
     /// Back-to-front draw list.
@@ -389,7 +410,7 @@ where
                 id
             }
         };
-        self.used.insert(key.to_owned());
+        self.used.insert(key.to_owned(), self.frame_no);
         let src = src.unwrap_or_else(|| Rect::new(0.0, 0.0, f64::from(r.width()), f64::from(r.height())));
         let e = TextureRenderElement::from_static_texture(
             id,
@@ -535,7 +556,7 @@ pub type OnScreen<R> = RelocateRenderElement<NeonElement<R>>;
 /// primary, centred (with bars) on screens that mirror it. Mirrors render
 /// at their own scale, which `display` sets to fit the primary's picture.
 pub fn view_offset(neon: &Neon, output: &Output) -> Point<i32, Physical> {
-    if neon.output.as_ref().is_none_or(|p| p == output) {
+    if neon.output.as_ref().is_none_or(|p| p == output) || extended_screen(neon, output).is_some() {
         return (0, 0).into();
     }
     let size = output.current_mode().map_or((0, 0).into(), |m| output.current_transform().transform_size(m.size));
@@ -556,10 +577,236 @@ where
 {
     let scale = output.current_scale().fractional_scale();
     let offset = view_offset(neon, output);
-    let (elements, clear) = scene(neon, renderer, scale, draw_cursor);
+    let (elements, clear) = match extended_screen(neon, output) {
+        Some(screen) => screen_scene(neon, renderer, &screen, scale, draw_cursor),
+        None => scene(neon, renderer, scale, draw_cursor),
+    };
     let placed =
         elements.into_iter().map(|e| RelocateRenderElement::from_element(e, offset, Relocate::Relative)).collect();
     (placed, clear)
+}
+
+/// Night light's tint (where there are no gamma ramps) and, while
+/// `display.identify` runs, the screen's number and name.
+#[allow(clippy::too_many_arguments)]
+fn screen_overlays<R>(
+    sc: &mut Scene<'_, R>,
+    assets: &mut AssetEngine,
+    cfg: &neontv_config::Config,
+    pal: &Palette,
+    prefix: &str,
+    area: Rect,
+    tint: Option<[f32; 4]>,
+    label: Option<String>,
+) where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Clone + Send + 'static,
+{
+    if let Some(t) = tint {
+        sc.rect(format!("{prefix}/night"), area, t);
+    }
+    if let Some(text) = label {
+        let mut big = cfg.fonts.title.clone();
+        big.size *= 2.0;
+        if let Some(r) = assets.text(&text, &big, "title", sc.scale, pal.accent, None) {
+            let (w, h) = sc.natural(&r);
+            let pad = 18.0;
+            let back = Rect::new(area.x + 24.0, area.y + 24.0, w + 2.0 * pad, h + 2.0 * pad);
+            sc.rect(format!("{prefix}/identify/bg"), back, with_alpha([0.0, 0.0, 0.0, 1.0], 0.75));
+            sc.image_at(&format!("{prefix}/identify"), &r, back.x + pad, back.y + pad, 1.0);
+        }
+    }
+}
+
+/// The label `display.identify` shows on a screen.
+fn identify_label(neon: &Neon, output_name: &str) -> Option<String> {
+    if neon.now() >= neon.displays.identify_until_ms {
+        return None;
+    }
+    let i = neon.screens.iter().position(|s| s.name == output_name)?;
+    Some(format!("{}  {output_name}", i + 1))
+}
+
+/// The extended screen (not the primary, not a mirror) shown on `output`.
+pub fn extended_screen(neon: &Neon, output: &Output) -> Option<crate::outputs::Screen> {
+    neon.screens.iter().find(|s| &s.output == output && !s.primary && !s.mirror).cloned()
+}
+
+/// What an extended screen shows: the background, its layer surfaces, its
+/// channel's windows filling it (or the clock when it has none), and the
+/// pointer when it is there. Coordinates are local to the screen.
+fn screen_scene<R>(
+    neon: &mut Neon,
+    renderer: &mut R,
+    screen: &crate::outputs::Screen,
+    scale: f64,
+    draw_cursor: bool,
+) -> (Vec<NeonElement<R>>, Color32F)
+where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Clone + Send + 'static,
+{
+    let black = Color32F::new(0.0, 0.0, 0.0, 1.0);
+    if neon.protocols.idle.blanked {
+        return (Vec::new(), black);
+    }
+    if neon.locked() {
+        let surface = neon.lock_surface_for(&screen.output);
+        let items = surface
+            .map(|s| {
+                smithay::backend::renderer::element::surface::render_elements_from_surface_tree(
+                    renderer,
+                    &s,
+                    (0, 0),
+                    Scale::from(scale),
+                    1.0,
+                    Kind::Unspecified,
+                )
+            })
+            .unwrap_or_default();
+        return (items, black);
+    }
+    let now = neon.now();
+    let pal = Palette::new(&neon.assets);
+    let cfg = neon.cfg.clone();
+    let clear = if cfg.theme.background.kind == BackgroundKind::Color {
+        cfg.theme.background.color.to_f32()
+    } else {
+        pal.background.to_f32()
+    };
+    let local = Rect::new(0.0, 0.0, screen.rect.w, screen.rect.h);
+    let prefix = format!("screen/{}", screen.name);
+    let shader_bg = neon.visual.shader_bg;
+    let clock = clock_text(neon);
+    let windows: Vec<(neontv_grid::WindowId, smithay::desktop::Window, bool)> = screen
+        .channel
+        .as_deref()
+        .and_then(|c| neon.grid.channels.get(c))
+        .map(|ch| {
+            ch.windows
+                .iter()
+                .map(|id| (*id, false))
+                .chain(ch.overlays.iter().map(|id| (*id, true)))
+                .filter_map(|(id, overlay)| Some((id, neon.windows.get(&id)?.window.clone(), overlay)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let pointer = neon.pointer_location;
+    let cursor_status = neon.cursor_status.clone();
+    let dimmed = neon.protocols.idle.dimmed;
+    let tint = neon.displays.tint;
+    let label = identify_label(neon, &screen.name);
+
+    let assets = &mut neon.assets;
+    let tex = &mut neon.textures;
+    let ctx = renderer.context_id();
+    let generation = assets.generation();
+    let stale = tex
+        .store
+        .as_ref()
+        .and_then(|s| s.downcast_ref::<Store<R::TextureId>>())
+        .is_none_or(|s| s.ctx != ctx || s.generation != generation);
+    if stale {
+        tex.store = Some(Box::new(Store::<R::TextureId> { ctx, generation, map: HashMap::new(), bytes: 0 }));
+    }
+    let store = tex.store.as_mut().and_then(|s| s.downcast_mut::<Store<R::TextureId>>()).expect("texture store");
+    let mut sc: Scene<'_, R> = Scene {
+        renderer,
+        painter: &mut neon.painter,
+        store,
+        ids: &mut tex.ids,
+        used: &mut tex.used,
+        frame_no: tex.frame,
+        scale,
+        items: Vec::new(),
+    };
+    let mut animated = false;
+
+    // Background (a shader is added by the GLES shell underneath).
+    let (pw, ph) = ((local.w * scale).round() as u32, (local.h * scale).round() as u32);
+    if shader_bg {
+        animated |= assets.background_motion().0;
+    } else {
+        let sprite = assets.sprite(pw, ph, now / 1000.0);
+        animated |= sprite.is_some();
+        if let Some(r) = sprite.or_else(|| assets.background(pw, ph)) {
+            sc.image(&format!("{prefix}/bg"), &r, local, 1.0);
+        }
+    }
+    sc.layers(&screen.output, &[WlrLayer::Background, WlrLayer::Bottom]);
+
+    if windows.is_empty() {
+        // Nothing assigned (or not started yet): the clock, centred.
+        if let Some((time, _, date)) = &clock {
+            let mut big = cfg.fonts.title.clone();
+            big.size *= 2.4;
+            let t = assets.text(time, &big, "title", scale, pal.text, None);
+            let d = assets.text(date, &cfg.fonts.ui, "ui", scale, pal.text_dim, None);
+            let (tw, th) = t.as_ref().map(|r| sc.natural(r)).unwrap_or_default();
+            let (dw, dh) = d.as_ref().map(|r| sc.natural(r)).unwrap_or_default();
+            let y = (local.h - th - dh) / 2.0;
+            if let Some(r) = &t {
+                sc.image_at(&format!("{prefix}/clock"), r, (local.w - tw) / 2.0, y, 1.0);
+            }
+            if let Some(r) = &d {
+                sc.image_at(&format!("{prefix}/date"), r, (local.w - dw) / 2.0, y + th, 1.0);
+            }
+        }
+    } else {
+        for (id, w, overlay) in &windows {
+            let size = w.geometry().size;
+            let rect = if *overlay {
+                let (ow, oh) = (f64::from(size.w).min(local.w), f64::from(size.h).min(local.h));
+                Rect::new((local.w - ow) / 2.0, (local.h - oh) / 2.0, ow, oh)
+            } else {
+                Rect::new(0.0, 0.0, f64::from(size.w).min(local.w), f64::from(size.h).min(local.h))
+            };
+            let p = Placed { id: *id, rect, scale: 1.0, alpha: 1.0, live: true, clip: None };
+            sc.window(w, &p);
+        }
+    }
+
+    sc.layers(&screen.output, &[WlrLayer::Top, WlrLayer::Overlay]);
+    if dimmed {
+        sc.rect(format!("{prefix}/dim"), local, [0.0, 0.0, 0.0, 0.6]);
+    }
+    screen_overlays(&mut sc, assets, &cfg, &pal, &prefix, local, tint, label);
+
+    // The pointer, when it is on this screen.
+    if draw_cursor && screen.rect.contains(neontv_grid::Point::new(pointer.x, pointer.y)) {
+        let pos: Point<f64, Logical> = (pointer.x - screen.rect.x, pointer.y - screen.rect.y).into();
+        match cursor_status {
+            CursorImageStatus::Hidden => {}
+            CursorImageStatus::Surface(surface) => {
+                let loc: Point<i32, Physical> = ((pos.x * scale).round() as i32, (pos.y * scale).round() as i32).into();
+                let mut elems: Vec<NeonElement<R>> =
+                    smithay::backend::renderer::element::surface::render_elements_from_surface_tree(
+                        sc.renderer,
+                        &surface,
+                        loc,
+                        Scale::from(scale),
+                        1.0,
+                        Kind::Cursor,
+                    );
+                elems.reverse();
+                sc.items.extend(elems);
+            }
+            CursorImageStatus::Named(_) => {
+                let size = f64::from(cfg.cursor.size.max(8));
+                if let Some((r, (hx, hy))) = assets.cursor(px(size, scale)) {
+                    let (w, h) = sc.natural(&r);
+                    let dst = Rect::new(pos.x - hx / scale, pos.y - hy / scale, w, h);
+                    sc.image_kind(&format!("{prefix}/cursor"), &r, None, dst, 1.0, Kind::Cursor);
+                }
+            }
+        }
+    }
+    let mut items = sc.items;
+    if animated {
+        neon.visual.screens_animated_ms = now;
+    }
+    items.reverse();
+    (items, premul(clear))
 }
 
 pub fn scene<R>(neon: &mut Neon, renderer: &mut R, scale: f64, draw_cursor: bool) -> (Vec<NeonElement<R>>, Color32F)
@@ -607,6 +854,8 @@ where
     let layout = neon.grid.layout.clone();
     let output = neon.output.clone();
     let shader_bg = neon.visual.shader_bg;
+    let tint = neon.displays.tint;
+    let label = output.as_ref().and_then(|o| identify_label(neon, &o.name()));
     // A spectrum counts while the sound service keeps it coming.
     let spectrum = neon.spectrum.as_ref().filter(|(_, at)| now - at < 1500.0).map(|(b, _)| b.clone());
     let assets = &mut neon.assets;
@@ -626,7 +875,6 @@ where
         tex.store = Some(Box::new(Store::<R::TextureId> { ctx, generation, map: HashMap::new(), bytes: 0 }));
     }
     let store = tex.store.as_mut().and_then(|s| s.downcast_mut::<Store<R::TextureId>>()).expect("texture store");
-    tex.used.clear();
     neon.painter.begin();
     let mut sc: Scene<'_, R> = Scene {
         renderer,
@@ -1149,6 +1397,7 @@ where
     if neon.protocols.idle.dimmed {
         sc.rect("idle/dim", layout.output, [0.0, 0.0, 0.0, 0.6]);
     }
+    screen_overlays(&mut sc, assets, cfg, &pal, "primary", layout.output, tint, label);
 
     if draw_cursor {
         let pos = neon.pointer_location;
@@ -1204,8 +1453,9 @@ where
     let mut items = sc.items;
     // Release slot ids and textures that are no longer drawn.
     let frame_no = tex.frame;
+    tex.used.retain(|_, at| frame_no - *at < KEEP_SCENES);
     let used = &tex.used;
-    tex.ids.retain(|k, _| used.contains(k));
+    tex.ids.retain(|k, _| used.contains_key(k));
     let budget = (neon.cfg.icons.cache_budget_mb.max(16) as usize) << 20;
     if let Some(store) = tex.store.as_mut().and_then(|s| s.downcast_mut::<Store<R::TextureId>>()) {
         store.map.retain(|_, (_, last, _)| frame_no - *last < TEXTURE_IDLE_FRAMES);
@@ -1246,11 +1496,14 @@ pub fn send_frames(neon: &mut Neon, output: &Output) {
     let placed = neon.placements(&frame);
     let zooming = neon.grid.zooming(now);
     let prompts = neon.prompts.clone();
+    let screen_channels: Vec<String> =
+        neon.screens.iter().filter(|s| !s.mirror).filter_map(|s| s.channel.clone()).collect();
     let thumb_interval = 1000.0 / f64::from(neon.cfg.grid.thumbnail_fps.max(1));
     let elapsed = Duration::from_secs_f64(now / 1000.0);
     for (id, e) in neon.windows.iter_mut() {
+        let on_screen = e.channel.as_ref().is_some_and(|c| screen_channels.contains(c));
         let interval = match placed.iter().find(|p| p.id == *id) {
-            _ if prompts.contains(id) => 0.0,
+            _ if prompts.contains(id) || on_screen => 0.0,
             Some(p) if p.live => 0.0,
             Some(_) if zooming => 0.0,
             Some(_) => thumb_interval,

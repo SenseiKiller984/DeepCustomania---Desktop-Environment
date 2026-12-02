@@ -80,12 +80,29 @@ safe_area_margin = 0.0
 default_scale = 1.0
 # Variable refresh rate policy. One of: off, on, auto.
 vrr = "auto"
-# Connector shown as the main screen (`HDMI-A-1`); empty picks the first connected one. The other
-# screens mirror it, scaled to fit.
+# Connector shown as the main screen (`HDMI-A-1`); empty picks the first connected one. It carries
+# the channel grid.
 primary = ""
+# How several screens are used. One of: mirror, extend.
+layout = "mirror"
 # Per-output overrides keyed by connector name.
 
 [display.outputs]
+
+# Night light.
+[display.night_light]
+# Turn night light on.
+enabled = false
+# Colour temperature when warm, in kelvin (6500 is neutral).
+temperature = 3500
+# When it is warm. One of: always, times.
+schedule = "always"
+# Start of the warm period (`HH:MM`).
+from = "20:00"
+# End of the warm period (`HH:MM`).
+to = "07:00"
+# Minutes to ease between neutral and warm.
+transition_min = 30
 
 # Compositor rendering behaviour.
 [render]

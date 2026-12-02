@@ -32,6 +32,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub struct ScreenshotRequest {
     pub path: PathBuf,
     pub cursor: bool,
+    /// The screen to capture (default: the primary).
+    pub output: Option<String>,
     pub reply: Option<Id>,
 }
 
@@ -308,7 +310,13 @@ where
     };
     // Screenshots show the primary screen.
     let primary = neon.output.as_ref().is_none_or(|p| p == output);
-    let screenshots = if primary { std::mem::take(&mut neon.screencopy.screenshots) } else { Vec::new() };
+    let name = output.name();
+    let (screenshots, rest): (Vec<ScreenshotRequest>, Vec<ScreenshotRequest>) =
+        std::mem::take(&mut neon.screencopy.screenshots).into_iter().partition(|s| match &s.output {
+            Some(o) => *o == name,
+            None => primary,
+        });
+    neon.screencopy.screenshots = rest;
     let mut shots: Shots = Default::default();
 
     for c in copies {

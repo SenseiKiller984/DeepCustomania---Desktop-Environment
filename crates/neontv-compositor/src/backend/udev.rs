@@ -327,6 +327,9 @@ fn setup_outputs(neon: &mut Neon) {
             Some(Scale::Fractional(scale)),
             Some((0, 0).into()),
         );
+        for m in info.modes() {
+            output.add_mode(WlMode::from(*m));
+        }
         output.set_preferred(wl_mode);
 
         let surface = match data.drm.create_surface(crtc, drm_mode, &[info.handle()]) {
@@ -379,29 +382,19 @@ fn setup_outputs(neon: &mut Neon) {
 
     // Primary first, then as found.
     data.surfaces.sort_by_key(|s| found.iter().position(|(n, _)| *n == s.name));
-    let Some(primary) = data.surfaces.first() else {
+    if data.surfaces.is_empty() {
         tracing::warn!("no connected display");
         return;
-    };
-    let output = primary.output.clone();
-    let px = output.current_transform().transform_size(output.current_mode().map_or((0, 0).into(), |m| m.size));
-    let s = output.current_scale().fractional_scale();
-    let logical: smithay::utils::Size<i32, smithay::utils::Logical> =
-        ((f64::from(px.w) / s).round() as i32, (f64::from(px.h) / s).round() as i32).into();
-    // Mirrors show the primary's picture at the scale that fits it.
-    for m in data.surfaces.iter().skip(1) {
-        let size =
-            m.output.current_transform().transform_size(m.output.current_mode().map_or((0, 0).into(), |m| m.size));
-        let (fit, _) = outputs::fit((f64::from(logical.w), f64::from(logical.h)).into(), size);
-        m.output.change_current_state(None, None, Some(Scale::Fractional(fit)), None);
     }
     for s in &mut data.surfaces {
         let _ = s.compositor.reset_state();
         s.pending = false;
     }
-    if neon.output.as_ref() != Some(&output) || neon.output_size() != logical {
-        neon.set_output(output, logical);
-    }
+    // Mirrors get the scale that fits the primary; extended screens their
+    // positions (outputs::arrange).
+    let ordered: Vec<Output> = data.surfaces.iter().map(|s| s.output.clone()).collect();
+    let screens = outputs::arrange(&ordered, &cfg);
+    neon.set_screens(screens);
     neon.dirty = true;
 }
 
@@ -462,6 +455,46 @@ fn render(neon: &mut Neon) {
 }
 
 impl UdevData {
+    /// Connected screens (enabled or not) with their modes.
+    pub fn known_outputs(&self) -> Vec<crate::displays::KnownOutput> {
+        connected(&self.drm)
+            .into_iter()
+            .map(|(name, info)| {
+                let (w, h) = info.size().unwrap_or((0, 0));
+                crate::displays::KnownOutput {
+                    name,
+                    make: String::new(),
+                    model: String::new(),
+                    physical_mm: (w as i32, h as i32),
+                    modes: info
+                        .modes()
+                        .iter()
+                        .map(|m| {
+                            let wl = WlMode::from(*m);
+                            (wl.size.w, wl.size.h, wl.refresh, m.mode_type().contains(ModeTypeFlags::PREFERRED))
+                        })
+                        .collect(),
+                }
+            })
+            .collect()
+    }
+
+    fn crtc_of(&self, output: &Output) -> Option<crtc::Handle> {
+        self.surfaces.iter().find(|s| &s.output == output).map(|s| s.crtc)
+    }
+
+    pub fn gamma_size(&self, output: &Output) -> Option<u32> {
+        let crtc = self.crtc_of(output)?;
+        self.drm.get_crtc(crtc).ok().map(|c| c.gamma_length())
+    }
+
+    /// Load gamma ramps (red, then green, then blue) into a screen's CRTC.
+    pub fn set_gamma(&self, output: &Output, ramps: &[u16]) -> Result<(), String> {
+        let crtc = self.crtc_of(output).ok_or("not a screen")?;
+        let n = ramps.len() / 3;
+        self.drm.set_gamma(crtc, &ramps[..n], &ramps[n..2 * n], &ramps[2 * n..3 * n]).map_err(|e| e.to_string())
+    }
+
     pub fn change_vt(&mut self, vt: i32) {
         if let Err(e) = self.session.change_vt(vt) {
             tracing::warn!("cannot switch to VT {vt}: {e}");

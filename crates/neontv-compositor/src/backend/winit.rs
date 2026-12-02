@@ -18,6 +18,12 @@ pub struct WinitData {
     output: Output,
 }
 
+impl WinitData {
+    pub fn output(&self) -> &Output {
+        &self.output
+    }
+}
+
 impl std::fmt::Debug for WinitData {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("WinitData").field("output", &self.output.name()).finish_non_exhaustive()
@@ -47,7 +53,7 @@ pub fn init(neon: &mut Neon, handle: &LoopHandle<'static, Neon>) -> anyhow::Resu
     neon.dmabuf_global = Some(global);
 
     let damage = OutputDamageTracker::from_output(&output);
-    neon.set_output(output.clone(), (size.w, size.h).into());
+    neon.set_screens(crate::outputs::arrange(std::slice::from_ref(&output), &neon.cfg.display));
     neon.backend = Backend::Winit(Box::new(WinitData { backend, damage, output }));
 
     handle
@@ -58,7 +64,7 @@ pub fn init(neon: &mut Neon, handle: &LoopHandle<'static, Neon>) -> anyhow::Resu
                     data.output.change_current_state(Some(mode), None, None, None);
                     data.output.set_preferred(mode);
                     let output = data.output.clone();
-                    neon.set_output(output, (size.w, size.h).into());
+                    neon.set_screens(crate::outputs::arrange(&[output], &neon.cfg.display));
                 }
             }
             WinitEvent::Input(event) => neon.process_input_event(event),

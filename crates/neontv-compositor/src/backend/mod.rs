@@ -16,7 +16,7 @@ use smithay::backend::renderer::ImportDma;
 pub enum Backend {
     /// Not initialised, or temporarily taken out while rendering.
     None,
-    Headless,
+    Headless(Vec<smithay::output::Output>),
     Winit(Box<winit::WinitData>),
     Udev(Box<udev::UdevData>),
 }
@@ -25,7 +25,7 @@ impl Backend {
     pub fn name(&self) -> &'static str {
         match self {
             Backend::None => "none",
-            Backend::Headless => "headless",
+            Backend::Headless(_) => "headless",
             Backend::Winit(_) => "winit",
             Backend::Udev(_) => "udev",
         }
@@ -44,4 +44,53 @@ impl Backend {
             u.change_vt(vt);
         }
     }
+}
+
+/// Apply `display.*` after a configuration change.
+pub fn reconfigure(neon: &mut crate::state::Neon) {
+    match &neon.backend {
+        Backend::Udev(_) => udev::reconfigure(neon),
+        Backend::Headless(_) => headless::arrange(neon),
+        Backend::Winit(w) => {
+            let output = w.output().clone();
+            let screens = crate::outputs::arrange(&[output], &neon.cfg.display);
+            neon.set_screens(screens);
+        }
+        Backend::None => {}
+    }
+}
+
+/// Screens the backend can drive, enabled or not.
+pub fn known_outputs(neon: &crate::state::Neon) -> Vec<crate::displays::KnownOutput> {
+    match &neon.backend {
+        Backend::Udev(u) => u.known_outputs(),
+        Backend::Headless(all) => all.iter().map(crate::displays::KnownOutput::from_output).collect(),
+        Backend::Winit(w) => vec![crate::displays::KnownOutput::from_output(w.output())],
+        Backend::None => neon.all_outputs().iter().map(crate::displays::KnownOutput::from_output).collect(),
+    }
+}
+
+/// Gamma ramp size of a screen: the CRTC's on DRM; the headless backend
+/// records ramps (256) without showing them; none when nested.
+pub fn gamma_size(neon: &crate::state::Neon, output: &smithay::output::Output) -> Option<u32> {
+    match &neon.backend {
+        Backend::Udev(u) => u.gamma_size(output),
+        Backend::Headless(_) => Some(256),
+        _ => None,
+    }
+}
+
+pub fn set_gamma(
+    neon: &mut crate::state::Neon,
+    output: &smithay::output::Output,
+    ramps: &[u16],
+    source: &str,
+) -> Result<(), String> {
+    match &neon.backend {
+        Backend::Udev(u) => u.set_gamma(output, ramps)?,
+        Backend::Headless(_) => {}
+        _ => return Err("no gamma ramps on this backend".into()),
+    }
+    neon.displays.recorded.insert(output.name(), (source.to_owned(), ramps.to_vec()));
+    Ok(())
 }
