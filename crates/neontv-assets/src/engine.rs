@@ -308,6 +308,34 @@ impl AssetEngine {
         self.cached(key, |e| e.text.render(text, &family, px, spec.weight, italic, color, max_w))
     }
 
+    /// A paragraph wrapped to `width` (logical pixels).
+    pub fn paragraph(
+        &mut self,
+        text: &str,
+        spec: &FontSpec,
+        role: &str,
+        scale: f64,
+        color: Color,
+        width: f64,
+    ) -> Option<Raster> {
+        let family = self.family_for(spec, role);
+        let px = (spec.size * 96.0 / 72.0 * scale) as f32;
+        let w = (width * scale) as f32;
+        let italic = spec.style != neontv_config::types::FontStyle::Normal;
+        let key = hash_of((
+            "paragraph",
+            self.generation,
+            text,
+            &family,
+            px.to_bits(),
+            spec.weight,
+            italic,
+            color.to_hex(),
+            w.to_bits(),
+        ));
+        self.cached(key, |e| e.text.render_wrapped(text, &family, px, spec.weight, italic, color, w))
+    }
+
     /// The tile frame for a state, at an output scale.
     pub fn frame(&mut self, state: FrameState, scale: f64) -> Option<NineSlice> {
         let f = self.look.frame.clone();

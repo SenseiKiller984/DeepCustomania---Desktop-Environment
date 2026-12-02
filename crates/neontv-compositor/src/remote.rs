@@ -143,11 +143,7 @@ const CAM_H: f64 = 768.0;
 /// clockwise positive) undone, and the dot pair's spacing in camera pixels
 /// when both dots are seen. With one dot, the other is placed using the
 /// last level spacing (`last_spacing`, pixels) turned by the roll.
-pub fn ir_midpoint(
-    dots: &[(f64, f64)],
-    roll: f64,
-    last_spacing: Option<(f64, f64)>,
-) -> Option<(Pt, Option<Pt>)> {
+pub fn ir_midpoint(dots: &[(f64, f64)], roll: f64, last_spacing: Option<(f64, f64)>) -> Option<(Pt, Option<Pt>)> {
     let (mid, spacing) = match dots.len() {
         0 => return None,
         1 => {
@@ -486,6 +482,13 @@ impl Corner {
             Corner::TopLeft => (0.1, 0.1),
             Corner::BottomRight => (0.9, 0.9),
         }
+    }
+}
+
+impl Remote {
+    /// A virtual or libinput-only remote (no devices of its own).
+    pub fn devices_empty(&self) -> bool {
+        self.devices.is_empty()
     }
 }
 

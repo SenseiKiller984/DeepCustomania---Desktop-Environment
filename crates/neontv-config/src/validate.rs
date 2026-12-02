@@ -169,6 +169,9 @@ fn check(c: &Config) -> Checker {
     }
     k.range("keys.height", c.keys.height, 0.2, 0.6);
     k.range("remote.speed", c.remote.speed, 0.2, 5.0);
+    k.range("boot.check_timeout_s", f64::from(c.boot.check_timeout_s), 1.0, 120.0);
+    k.range("boot.min_free_gib", c.boot.min_free_gib, 0.0, 1000.0);
+    k.range("boot.min_battery", f64::from(c.boot.min_battery), 0.0, 100.0);
     k.range("remote.smoothing", c.remote.smoothing, 0.0, 0.95);
     k.range("remote.motion_speed", c.remote.motion_speed, 0.1, 10.0);
     k.at_least("remote.accel_g", c.remote.accel_g, 1.0);

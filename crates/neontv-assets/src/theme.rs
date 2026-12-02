@@ -267,7 +267,9 @@ mod tests {
         assert_eq!(t.display_name(), "Neon Default");
         assert!(t.warnings.is_empty(), "{:?}", t.warnings);
         assert!(t.file(&t.manifest.background.image).is_some());
-        assert_eq!(t.manifest.sounds.len(), 8);
+        // A sound for every cue.
+        assert_eq!(t.manifest.sounds.len(), crate::sounds::CUES.len());
+        assert!(crate::sounds::CUES.iter().all(|(c, _)| t.manifest.sounds.contains_key(*c)));
         let p = Palette::resolve(&t.manifest, &BTreeMap::new());
         assert_eq!(p.get("accent").to_hex(), "#ff2bd6");
         assert_eq!(p.color("#123456").to_hex(), "#123456");

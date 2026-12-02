@@ -48,6 +48,8 @@ pub const TOPICS: &[&str] = &[
     "channel.dropped",
     "mode.changed",
     "pkg.job.finished",
+    "boot.checked",
+    "boot.done",
 ];
 
 #[derive(clap::Parser, Debug, Default)]
@@ -71,6 +73,8 @@ pub fn cue_for(topic: &str, data: &Value) -> Option<&'static str> {
         "channel.moved" | "channel.dropped" => Some("tile_drop"),
         "channel.closed" => Some("back"),
         "mode.changed" => Some("mode_switch"),
+        "boot.checked" => Some(if data["ok"] == true { "boot_ok" } else { "boot_problem" }),
+        "boot.done" => Some("boot_continue"),
         "pkg.job.finished" => {
             let o = &data["outcome"];
             if o["cancelled"].as_bool() == Some(true) {
@@ -686,6 +690,9 @@ mod tests {
         );
         assert_eq!(cue_for("pkg.job.finished", &json!({"outcome": {"success": false, "cancelled": true}})), None);
         assert_eq!(cue_for("config.changed", &Value::Null), None);
+        assert_eq!(cue_for("boot.checked", &json!({"ok": true})), Some("boot_ok"));
+        assert_eq!(cue_for("boot.checked", &json!({"ok": false})), Some("boot_problem"));
+        assert_eq!(cue_for("boot.done", &json!({"ok": false})), Some("boot_continue"));
         assert_eq!(scene_for_kind("store"), Some("store"));
         assert_eq!(scene_for_kind("app"), None);
     }

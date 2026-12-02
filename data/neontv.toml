@@ -60,10 +60,11 @@ conf_d = true
 [shell]
 # Surface shown when nothing is focused and when "home" is pressed. One of: grid, store, tty.
 home = "grid"
-# Play the start-up animation and sound when the session starts.
+# Play NeonBoot's logo animation (with the start-up sound) when the session starts.
 startup_animation = true
-# Show a "press any button" title card before the grid appears.
-press_to_start = false
+# NeonBoot waits for a press (A, Enter, a click, any controller button) before the grid appears;
+# off, it goes on by itself once every check passes (problems still wait).
+press_to_start = true
 # Seconds idle on the grid before channel banners start cycling; 0 disables.
 idle_attract_s = 0
 # Show contextual button hints (for keyboard, mouse and gamepad) along the bottom edge.
@@ -1463,6 +1464,22 @@ layout = "qwerty"
 height = 0.38
 # Shrink focused windows so the keyboard does not cover them.
 resize_windows = true
+
+# NeonBoot, the start-up sequence and its health checks.
+[boot]
+# Run NeonBoot when the session starts: the logo (`shell.startup_animation`), checks that every
+# part of the desktop started, the notice, then "Press A to continue" (`shell.press_to_start`).
+enabled = true
+# Title of the notice shown while booting.
+notice_title = "Before you start"
+# The notice (empty: none).
+notice_text = "Take a short break every hour, even when you don't feel you need one. Sit a comfortable distance from the screen in a well-lit room. If your eyes, wrists or hands get tired or sore, stop and rest; if you feel dizzy or unwell, stop at once."
+# Seconds a check may take before it counts as a problem.
+check_timeout_s = 10
+# Warn when the home directory has less free space than this (GiB).
+min_free_gib = 2.0
+# Warn when the battery is below this (percent) and discharging.
+min_battery = 15
 
 # NeonRemote: IR-pointer remotes paired over Bluetooth (the kernel's hid-wiimote driver).
 [remote]

@@ -67,5 +67,8 @@ install_done = "sounds/install_done.wav"
 mode_switch = "sounds/mode_switch.wav"
 tile_grab = "sounds/tile_grab.wav"
 tile_drop = "sounds/tile_drop.wav"
+boot_ok = "sounds/boot_ok.wav"
+boot_problem = "sounds/boot_problem.wav"
+boot_continue = "sounds/boot_continue.wav"
 
 [music]

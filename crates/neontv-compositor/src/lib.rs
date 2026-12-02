@@ -3,6 +3,7 @@
 
 pub mod autostart;
 pub mod backend;
+pub mod boot;
 pub mod console;
 pub mod displays;
 pub mod gamepad;
@@ -72,6 +73,12 @@ pub struct Args {
     /// Program to start once the compositor is ready (repeatable).
     #[arg(long = "exec", value_name = "CMD")]
     pub exec: Vec<String>,
+    /// Run NeonBoot even on the headless backend (which skips it).
+    #[arg(long, conflicts_with = "no_boot")]
+    pub boot: bool,
+    /// Skip NeonBoot.
+    #[arg(long)]
+    pub no_boot: bool,
 }
 
 fn parse_size(s: &str) -> anyhow::Result<(i32, i32)> {
@@ -164,6 +171,11 @@ pub fn run(args: Args) -> anyhow::Result<()> {
     protocols::start(&handle)?;
     displays::start(&handle)?;
     remote::start(&handle)?;
+    boot::start(&handle)?;
+    let headless = matches!(neon.backend, backend::Backend::Headless(_));
+    if neon.cfg.boot.enabled && !args.no_boot && (args.boot || !headless) {
+        neon.boot_start();
+    }
     neon.start_xwayland();
     for cmd in &args.exec {
         let argv: Vec<String> = cmd.split_whitespace().map(str::to_owned).collect();

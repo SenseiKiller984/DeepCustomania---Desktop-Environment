@@ -87,6 +87,8 @@ section! {
         pub session: Session,
         /// NeonKeys, the on-screen keyboard.
         pub keys: Keys,
+        /// NeonBoot, the start-up sequence and its health checks.
+        pub boot: Boot,
         /// NeonRemote: IR-pointer remotes paired over Bluetooth (the kernel's hid-wiimote driver).
         pub remote: Remote,
         /// Mode profiles, keyed by name. Each profile is a partial configuration applied while the mode is active.
@@ -239,6 +241,29 @@ section! {
     }
 }
 
+section! {
+    pub struct Boot {
+        /// Run NeonBoot when the session starts: the logo (`shell.startup_animation`), checks that every part of the desktop started, the notice, then "Press A to continue" (`shell.press_to_start`).
+        #[default = true]
+        pub enabled: bool,
+        /// Title of the notice shown while booting.
+        #[default = "Before you start"]
+        pub notice_title: String,
+        /// The notice (empty: none).
+        #[default = "Take a short break every hour, even when you don't feel you need one. Sit a comfortable distance from the screen in a well-lit room. If your eyes, wrists or hands get tired or sore, stop and rest; if you feel dizzy or unwell, stop at once."]
+        pub notice_text: String,
+        /// Seconds a check may take before it counts as a problem.
+        #[default = 10]
+        pub check_timeout_s: u32,
+        /// Warn when the home directory has less free space than this (GiB).
+        #[default = 2.0]
+        pub min_free_gib: f64,
+        /// Warn when the battery is below this (percent) and discharging.
+        #[default = 15]
+        pub min_battery: u32,
+    }
+}
+
 // ───────────────────────────── general / ipc / engine ─────────────────────────────
 
 section! {
@@ -315,10 +340,11 @@ section! {
     pub struct Shell {
         /// Surface shown when nothing is focused and when "home" is pressed.
         pub home: HomeSurface,
-        /// Play the start-up animation and sound when the session starts.
+        /// Play NeonBoot's logo animation (with the start-up sound) when the session starts.
         #[default = true]
         pub startup_animation: bool,
-        /// Show a "press any button" title card before the grid appears.
+        /// NeonBoot waits for a press (A, Enter, a click, any controller button) before the grid appears; off, it goes on by itself once every check passes (problems still wait).
+        #[default = true]
         pub press_to_start: bool,
         /// Seconds idle on the grid before channel banners start cycling; 0 disables.
         pub idle_attract_s: u32,

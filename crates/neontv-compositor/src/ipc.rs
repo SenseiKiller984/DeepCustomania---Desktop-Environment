@@ -16,7 +16,7 @@ use std::time::Duration;
 
 /// Namespaces the compositor answers for.
 pub const NAMESPACES: &[&str] =
-    &["grid", "channel", "window", "compositor", "session", "telemetry", "display", "keys", "remote"];
+    &["grid", "channel", "window", "compositor", "session", "telemetry", "display", "keys", "remote", "boot"];
 
 #[derive(Debug)]
 pub(crate) enum Pending {
@@ -30,6 +30,8 @@ pub(crate) enum Pending {
     Stats,
     /// Fire-and-forget; errors are expected (an optional component).
     Quiet,
+    /// NeonBoot asking the sound service whether it runs.
+    BootSound,
 }
 
 /// Connection to `neontvd` (optional: the compositor also runs standalone).
@@ -155,7 +157,10 @@ impl Neon {
                 let pending = r.id.as_ref().and_then(|id| self.ipc.pending.remove(id));
                 match (pending, r.into_result()) {
                     (Some(Pending::ConfigGet), Ok(v)) => match serde_json::from_value::<Config>(v) {
-                        Ok(cfg) => self.apply_config(cfg),
+                        Ok(cfg) => {
+                            self.boot.config_loaded = true;
+                            self.apply_config(cfg)
+                        }
                         Err(e) => tracing::warn!("configuration from neontvd did not parse: {e}"),
                     },
                     (Some(Pending::ConfigGet), Err(e)) => tracing::warn!("config.get failed: {e}"),
@@ -166,6 +171,7 @@ impl Neon {
                         self.sync_console_feed();
                     }
                     (Some(Pending::Stats), Ok(v)) => self.on_ipc_stats(&v),
+                    (Some(Pending::BootSound), r) => self.boot_sound_answer(r.map_err(|e| e.to_string())),
                     (Some(Pending::Console(method)), r) => {
                         self.console_result(&method, r);
                     }
@@ -678,6 +684,15 @@ impl Neon {
             "display.list" => Ok(self.display_list()),
             "keys.state" => Ok(self.keys_state()),
             "remote.state" => Ok(self.remotes_json()),
+            "boot.state" => Ok(self.boot_state()),
+            "boot.run" => {
+                self.boot_start();
+                Ok(self.boot_state())
+            }
+            "boot.continue" => {
+                let force = p.get("force").and_then(Value::as_bool).unwrap_or(false);
+                self.boot_continue(force).map_err(|e| RpcError::new(code::INVALID_PARAMS, e))
+            }
             "remote.inject" => {
                 #[derive(Deserialize, Default)]
                 #[serde(default)]

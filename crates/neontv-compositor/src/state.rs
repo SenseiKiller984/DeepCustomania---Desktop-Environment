@@ -147,6 +147,8 @@ pub struct Neon {
     pub keys: crate::keys::Keys,
     /// NeonRemote: connected remotes.
     pub remotes: crate::remote::Remotes,
+    /// NeonBoot: the start-up sequence.
+    pub boot: crate::boot::Boot,
     /// A pointer press on the shell, waiting for its release or a hold.
     pub press: Option<crate::input::Press>,
     pub press_id: u64,
@@ -272,6 +274,7 @@ impl Neon {
             tablets: crate::tablets::Virtual::default(),
             keys,
             remotes: crate::remote::Remotes::default(),
+            boot: crate::boot::Boot::default(),
             press: None,
             press_id: 0,
             ipc,

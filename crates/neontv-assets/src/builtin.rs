@@ -146,6 +146,15 @@ pub const FILES: &[(&str, &[u8])] = &[
     ("themes/neon-default/backgrounds/grid.svg", include_bytes!("../builtin/themes/neon-default/backgrounds/grid.svg")),
     ("themes/neon-default/cursor/pointer.svg", include_bytes!("../builtin/themes/neon-default/cursor/pointer.svg")),
     ("themes/neon-default/sounds/back.wav", include_bytes!("../builtin/themes/neon-default/sounds/back.wav")),
+    (
+        "themes/neon-default/sounds/boot_continue.wav",
+        include_bytes!("../builtin/themes/neon-default/sounds/boot_continue.wav"),
+    ),
+    ("themes/neon-default/sounds/boot_ok.wav", include_bytes!("../builtin/themes/neon-default/sounds/boot_ok.wav")),
+    (
+        "themes/neon-default/sounds/boot_problem.wav",
+        include_bytes!("../builtin/themes/neon-default/sounds/boot_problem.wav"),
+    ),
     ("themes/neon-default/sounds/error.wav", include_bytes!("../builtin/themes/neon-default/sounds/error.wav")),
     (
         "themes/neon-default/sounds/install_done.wav",
@@ -157,12 +166,12 @@ pub const FILES: &[(&str, &[u8])] = &[
     ),
     ("themes/neon-default/sounds/page_flip.wav", include_bytes!("../builtin/themes/neon-default/sounds/page_flip.wav")),
     ("themes/neon-default/sounds/startup.wav", include_bytes!("../builtin/themes/neon-default/sounds/startup.wav")),
+    ("themes/neon-default/sounds/tile_drop.wav", include_bytes!("../builtin/themes/neon-default/sounds/tile_drop.wav")),
+    ("themes/neon-default/sounds/tile_grab.wav", include_bytes!("../builtin/themes/neon-default/sounds/tile_grab.wav")),
     (
         "themes/neon-default/sounds/tile_hover.wav",
         include_bytes!("../builtin/themes/neon-default/sounds/tile_hover.wav"),
     ),
-    ("themes/neon-default/sounds/tile_grab.wav", include_bytes!("../builtin/themes/neon-default/sounds/tile_grab.wav")),
-    ("themes/neon-default/sounds/tile_drop.wav", include_bytes!("../builtin/themes/neon-default/sounds/tile_drop.wav")),
     (
         "themes/neon-default/sounds/tile_select.wav",
         include_bytes!("../builtin/themes/neon-default/sounds/tile_select.wav"),

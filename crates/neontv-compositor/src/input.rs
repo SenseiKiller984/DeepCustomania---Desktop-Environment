@@ -29,6 +29,8 @@ pub enum KeyAction {
     Vt(i32),
     /// Typing at the Bare Bones console prompt.
     Console(crate::console::ConsoleKey),
+    /// A key pressed while NeonBoot shows.
+    Boot,
 }
 
 impl Neon {
@@ -64,8 +66,14 @@ impl Neon {
                 self.pointer_button(event.button_code(), event.state(), event.time_msec())
             }
             InputEvent::PointerAxis { event } => self.pointer_axis::<I>(&event),
-            InputEvent::DeviceAdded { device } => self.tablet_device(&device, true),
-            InputEvent::DeviceRemoved { device } => self.tablet_device(&device, false),
+            InputEvent::DeviceAdded { device } => {
+                self.boot_device(&device, true);
+                self.tablet_device(&device, true)
+            }
+            InputEvent::DeviceRemoved { device } => {
+                self.boot_device(&device, false);
+                self.tablet_device(&device, false)
+            }
             InputEvent::TabletToolProximity { event } => self.tablet_proximity::<I>(&event),
             InputEvent::TabletToolAxis { event } => self.tablet_axis::<I>(&event),
             InputEvent::TabletToolTip { event } => self.tablet_tip::<I>(&event),
@@ -120,6 +128,13 @@ impl Neon {
         let serial = SERIAL_COUNTER.next_serial();
         let now = self.now();
         let pos = self.pointer_location;
+        // NeonBoot: any button goes on.
+        if self.boot.active && !self.modal() {
+            if state == ButtonState::Pressed {
+                self.boot_press();
+            }
+            return;
+        }
         // NeonKeys takes clicks on its panel (keys act on release).
         if button == BTN_LEFT
             && let Some(panel) = self.keys_panel()
@@ -255,6 +270,11 @@ impl Neon {
                     return FilterResult::Forward;
                 }
             }
+            // NeonBoot takes every key while it shows.
+            if neon.boot.active {
+                neon.suppressed_keys.insert(code);
+                return FilterResult::Intercept(KeyAction::Boot);
+            }
             let syms: Vec<String> = handle.raw_syms().iter().map(|s| keysym_name(*s)).collect();
             let now = neon.now();
             let mode = neon.cfg.general.mode.clone();
@@ -318,8 +338,12 @@ impl Neon {
 
     pub(crate) fn run_key_action(&mut self, a: KeyAction) {
         let now = self.now();
+        if self.boot.active && !matches!(a, KeyAction::None | KeyAction::Vt(_)) {
+            self.boot_press();
+            return;
+        }
         match a {
-            KeyAction::None => {}
+            KeyAction::None | KeyAction::Boot => {}
             KeyAction::Binding(b) => self.invoke(&b.call, b.params.clone().unwrap_or(serde_json::Value::Null)),
             KeyAction::Nav(d) => {
                 self.grid.navigate(d, now);

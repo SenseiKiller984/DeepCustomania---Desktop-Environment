@@ -79,6 +79,36 @@ impl TextRenderer {
         color: Color,
         max_width: Option<f32>,
     ) -> Option<Pixmap> {
+        self.render_with(text, families, px, weight, italic, color, max_width, false)
+    }
+
+    /// Text wrapped at word boundaries to `width` (as many lines as it takes).
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_wrapped(
+        &mut self,
+        text: &str,
+        families: &str,
+        px: f32,
+        weight: u16,
+        italic: bool,
+        color: Color,
+        width: f32,
+    ) -> Option<Pixmap> {
+        self.render_with(text, families, px, weight, italic, color, Some(width), true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_with(
+        &mut self,
+        text: &str,
+        families: &str,
+        px: f32,
+        weight: u16,
+        italic: bool,
+        color: Color,
+        max_width: Option<f32>,
+        wrap: bool,
+    ) -> Option<Pixmap> {
         if text.trim().is_empty() || px <= 0.0 {
             return None;
         }
@@ -93,10 +123,12 @@ impl TextRenderer {
             Attrs::new().family(fam).weight(Weight(weight)).style(if italic { Style::Italic } else { Style::Normal });
         let line_h = (px * 1.25).ceil();
         let mut buf = Buffer::new(&mut self.fonts, Metrics::new(px, line_h));
-        buf.set_wrap(Wrap::None);
+        buf.set_wrap(if wrap { Wrap::WordOrGlyph } else { Wrap::None });
         if let Some(w) = max_width {
             buf.set_size(Some(w.max(1.0)), None);
-            buf.set_ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)));
+            if !wrap {
+                buf.set_ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)));
+            }
         }
         buf.set_text(text, &attrs, Shaping::Advanced, None);
         buf.shape_until_scroll(&mut self.fonts, false);

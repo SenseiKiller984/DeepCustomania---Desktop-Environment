@@ -314,7 +314,7 @@ fn clock_key(time: &str, hidden: bool, date: &str) -> String {
 /// animating, the clock text changed or the background animates.
 pub fn needs_render(neon: &Neon) -> bool {
     let now = neon.now();
-    if neon.dirty || neon.grid.animating(now) || neon.screencopy.urgent() {
+    if neon.dirty || neon.grid.animating(now) || neon.screencopy.urgent() || neon.boot.active {
         return true;
     }
     if neon.visual.animated && now - neon.visual.last_anim_ms >= BACKGROUND_FRAME_MS {
@@ -624,6 +624,202 @@ fn screen_overlays<R>(
     }
 }
 
+/// What NeonBoot's screen shows this frame.
+#[derive(Clone, Debug)]
+struct BootView {
+    stage: crate::boot::Stage,
+    /// Milliseconds into the stage.
+    t: f64,
+    checks: Vec<crate::boot::Check>,
+    ok: bool,
+    verdict: String,
+    resolved: bool,
+    press: bool,
+    title: String,
+    text: String,
+}
+
+impl BootView {
+    fn of(neon: &Neon) -> Option<Self> {
+        let b = &neon.boot;
+        if !b.active {
+            return None;
+        }
+        let (ok, verdict) = crate::boot::verdict(&b.checks);
+        Some(Self {
+            stage: b.stage,
+            t: neon.now() - b.stage_since,
+            checks: b.checks.clone(),
+            ok,
+            verdict,
+            resolved: b.resolved_at.is_some(),
+            press: neon.cfg.shell.press_to_start || !ok,
+            title: neon.cfg.boot.notice_title.clone(),
+            text: neon.cfg.boot.notice_text.clone(),
+        })
+    }
+
+    /// Opacity of the whole screen (it fades away when leaving).
+    fn alpha(&self) -> f64 {
+        match self.stage {
+            crate::boot::Stage::Leaving => (1.0 - self.t / crate::boot::LEAVE_MS).clamp(0.0, 1.0),
+            _ => 1.0,
+        }
+    }
+}
+
+fn sized(spec: &neontv_config::types::FontSpec, factor: f64, weight: Option<u16>) -> neontv_config::types::FontSpec {
+    let mut f = spec.clone();
+    f.size *= factor;
+    if let Some(w) = weight {
+        f.weight = w;
+    }
+    f
+}
+
+/// NeonBoot: the logo, then the checks, the verdict, the notice and the
+/// prompt.
+fn draw_boot<R>(
+    sc: &mut Scene<'_, R>,
+    assets: &mut AssetEngine,
+    cfg: &neontv_config::Config,
+    pal: &Palette,
+    area: Rect,
+    b: &BootView,
+) where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Clone + Send + 'static,
+{
+    use crate::boot::{LOGO_MS, Stage, Status};
+    let alpha = b.alpha();
+    sc.rect("boot/bg", area, faded(pal.background, alpha).to_f32());
+    let cx = area.x + area.w / 2.0;
+    if b.stage == Stage::Logo {
+        // The name fades in, a line draws under it, then it all fades out.
+        let fade_in = (b.t / 700.0).clamp(0.0, 1.0);
+        let fade_out = ((LOGO_MS - b.t) / 400.0).clamp(0.0, 1.0);
+        let a = fade_in * fade_out;
+        let big = sized(&cfg.fonts.title, 4.5, Some(800));
+        if let Some(r) = assets.text("NeonTV", &big, "title", sc.scale, pal.accent, None) {
+            let (w, h) = sc.natural(&r);
+            let y = area.y + area.h / 2.0 - h / 2.0 - 20.0;
+            sc.image_at("boot/logo", &r, cx - w / 2.0, y, a);
+            let grow = ((b.t - 500.0) / 900.0).clamp(0.0, 1.0);
+            let ease = 1.0 - (1.0 - grow).powi(3);
+            let lw = (w + 80.0) * ease;
+            sc.rect("boot/line", Rect::new(cx - lw / 2.0, y + h + 14.0, lw, 3.0), faded(pal.accent_alt, a).to_f32());
+            let sub_a = ((b.t - 1100.0) / 500.0).clamp(0.0, 1.0) * fade_out;
+            let small = sized(&cfg.fonts.title, 1.1, None);
+            if let Some(r) = assets.text("starting up", &small, "title", sc.scale, pal.text_dim, None) {
+                let (sw, _) = sc.natural(&r);
+                sc.image_at("boot/sub", &r, cx - sw / 2.0, y + h + 34.0, sub_a);
+            }
+        }
+        return;
+    }
+    let fade = if b.stage == Stage::Checks { (b.t / 300.0).clamp(0.0, 1.0) } else { alpha };
+    let col_w = (area.w * 0.72).min(1000.0);
+    let left = cx - col_w / 2.0;
+    let mut y = area.y + (area.h * 0.08).max(30.0);
+    // Heading.
+    let head = sized(&cfg.fonts.title, 1.6, Some(800));
+    if let Some(r) = assets.text("NeonTV", &head, "title", sc.scale, pal.accent, None) {
+        let (w, h) = sc.natural(&r);
+        sc.image_at("boot/head", &r, left, y, fade);
+        let tag = sized(&cfg.fonts.title, 1.0, None);
+        if let Some(t) = assets.text("NeonBoot", &tag, "title", sc.scale, pal.text_dim, None) {
+            let (_, th) = sc.natural(&t);
+            sc.image_at("boot/tag", &t, left + w + 16.0, y + h - th - 4.0, fade);
+        }
+        y += h + 18.0;
+    }
+    // The notice.
+    if !b.text.trim().is_empty() {
+        let pad = 22.0;
+        let tf = sized(&cfg.fonts.title, 1.15, Some(700));
+        let bf = sized(&cfg.fonts.ui, 1.35, None);
+        let title = assets.text(&b.title, &tf, "title", sc.scale, pal.text, Some(col_w - 2.0 * pad));
+        let body = assets.paragraph(&b.text, &bf, "ui", sc.scale, pal.text_dim, col_w - 2.0 * pad);
+        let th = title.as_ref().map_or(0.0, |r| sc.natural(r).1);
+        let bh = body.as_ref().map_or(0.0, |r| sc.natural(r).1);
+        let card = Rect::new(left, y, col_w, th + bh + 2.0 * pad + 10.0);
+        sc.rect("boot/notice/bg", card, faded(pal.surface, fade).to_f32());
+        sc.rect("boot/notice/bar", Rect::new(left, y, 4.0, card.h), faded(pal.accent, fade).to_f32());
+        if let Some(r) = &title {
+            sc.image_at("boot/notice/title", r, left + pad, y + pad, fade);
+        }
+        if let Some(r) = &body {
+            sc.image_at("boot/notice/text", r, left + pad, y + pad + th + 10.0, fade);
+        }
+        y += card.h + 22.0;
+    }
+    // The checks, appearing one after another.
+    let row_h = 38.0;
+    let lf = sized(&cfg.fonts.ui, 1.3, Some(600));
+    let df = sized(&cfg.fonts.ui, 1.2, None);
+    for (i, c) in b.checks.iter().enumerate() {
+        let appear =
+            if b.stage == Stage::Checks { ((b.t - 150.0 - i as f64 * 110.0) / 200.0).clamp(0.0, 1.0) } else { alpha };
+        if appear <= 0.0 {
+            continue;
+        }
+        let ry = y + i as f64 * row_h;
+        let color = match c.status {
+            Status::Ok => pal.success,
+            Status::Warn => pal.warning,
+            Status::Fail => pal.urgent,
+            Status::Pending => pal.text_dim,
+        };
+        let dot_a = if c.status == Status::Pending { 0.35 + 0.35 * (b.t / 180.0).sin().abs() } else { 1.0 };
+        sc.rect(
+            format!("boot/check/{}/dot", c.id),
+            Rect::new(left + 4.0, ry + row_h / 2.0 - 6.0, 12.0, 12.0),
+            faded(color, appear * dot_a).to_f32(),
+        );
+        if let Some(r) = assets.text(c.label, &lf, "ui", sc.scale, pal.text, None) {
+            let (_, h) = sc.natural(&r);
+            sc.image_at(&format!("boot/check/{}/label", c.id), &r, left + 30.0, ry + (row_h - h) / 2.0, appear);
+        }
+        let detail_x = left + col_w * 0.32;
+        let dcol = if matches!(c.status, Status::Warn | Status::Fail) { color } else { pal.text_dim };
+        if let Some(r) = assets.text(&c.detail, &df, "ui", sc.scale, dcol, Some(col_w * 0.68)) {
+            let (_, h) = sc.natural(&r);
+            sc.image_at(
+                &format!("boot/check/{}/detail", c.id),
+                &r,
+                detail_x,
+                ry + (row_h - h.min(row_h)) / 2.0,
+                appear,
+            );
+        }
+    }
+    y += b.checks.len() as f64 * row_h + 18.0;
+    // The verdict and the prompt.
+    let vf = sized(&cfg.fonts.title, 1.4, Some(700));
+    let vcol = if !b.resolved {
+        pal.text_dim
+    } else if b.ok {
+        pal.success
+    } else {
+        pal.warning
+    };
+    if let Some(r) = assets.text(&b.verdict, &vf, "title", sc.scale, vcol, Some(col_w)) {
+        let (_, h) = sc.natural(&r);
+        sc.image_at("boot/verdict", &r, left, y, fade);
+        y += h + 8.0;
+    }
+    let _ = y;
+    if b.resolved {
+        let prompt = if b.press { "Press A to continue" } else { "Starting…" };
+        let pf = sized(&cfg.fonts.title, 1.5, Some(700));
+        if let Some(r) = assets.text(prompt, &pf, "title", sc.scale, pal.accent, None) {
+            let (w, h) = sc.natural(&r);
+            let pulse = if b.press { 0.55 + 0.45 * (b.t / 420.0).sin().abs() } else { 1.0 };
+            sc.image_at("boot/prompt", &r, cx - w / 2.0, area.bottom() - h - area.h * 0.07, fade * pulse);
+        }
+    }
+}
+
 /// NeonRemote calibration: a target to aim at and what to do.
 fn calibration_target<R>(
     sc: &mut Scene<'_, R>,
@@ -732,6 +928,7 @@ where
     let dimmed = neon.protocols.idle.dimmed;
     let tint = neon.displays.tint;
     let label = identify_label(neon, &screen.name);
+    let boot_cover = BootView::of(neon).map(|b| b.alpha());
 
     let assets = &mut neon.assets;
     let tex = &mut neon.textures;
@@ -805,6 +1002,9 @@ where
     sc.layers(&screen.output, &[WlrLayer::Top, WlrLayer::Overlay]);
     if dimmed {
         sc.rect(format!("{prefix}/dim"), local, [0.0, 0.0, 0.0, 0.6]);
+    }
+    if let Some(a) = boot_cover {
+        sc.rect(format!("{prefix}/boot"), local, faded(pal.background, a).to_f32());
     }
     screen_overlays(&mut sc, assets, &cfg, &pal, &prefix, local, tint, label);
 
@@ -903,6 +1103,7 @@ where
     let tint = neon.displays.tint;
     let label = output.as_ref().and_then(|o| identify_label(neon, &o.name()));
     let calibrate_target = neon.remotes.calibrating.map(crate::remote::Corner::target);
+    let boot_view = BootView::of(neon);
     // A spectrum counts while the sound service keeps it coming.
     let spectrum = neon.spectrum.as_ref().filter(|(_, at)| now - at < 1500.0).map(|(b, _)| b.clone());
     let assets = &mut neon.assets;
@@ -1634,6 +1835,9 @@ where
     screen_overlays(&mut sc, assets, cfg, &pal, "primary", layout.output, tint, label);
     if let Some((tx, ty)) = calibrate_target {
         calibration_target(&mut sc, assets, cfg, &pal, layout.output, tx, ty);
+    }
+    if let Some(b) = &boot_view {
+        draw_boot(&mut sc, assets, cfg, &pal, layout.output, b);
     }
 
     if draw_cursor {

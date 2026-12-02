@@ -215,6 +215,11 @@ impl Neon {
         }
     }
 
+    /// Whether a gamepad is driving the pointer.
+    pub fn gamepad_connected(&self) -> bool {
+        self.gamepad.active.is_some()
+    }
+
     /// Run a gamepad-style action for any controller (`source` names the
     /// button, so pointer buttons are released by the same one).
     pub fn run_pad_action(&mut self, source: &str, action: &str, pressed: bool) {

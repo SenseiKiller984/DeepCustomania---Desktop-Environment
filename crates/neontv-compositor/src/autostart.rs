@@ -26,6 +26,10 @@ struct Entry {
     child: Option<Child>,
     due: Option<Instant>,
     starts: VecDeque<Instant>,
+    /// How it last ended (exit code; `None` for a signal), and why it could
+    /// not start.
+    last_exit: Option<Option<i32>>,
+    error: Option<String>,
 }
 
 /// How long to wait for neontvd's configuration before using the local one.
@@ -81,6 +85,8 @@ impl Supervisor {
                     child: None,
                     due: Some(now + Duration::from_millis(u64::from(spec.delay_ms))),
                     starts: VecDeque::new(),
+                    last_exit: None,
+                    error: None,
                 }),
             }
         }
@@ -104,6 +110,39 @@ impl Supervisor {
                 e.due = Some(now + Duration::from_millis(u64::from(e.spec.delay_ms)));
             }
         }
+    }
+
+    /// How start-up went, for NeonBoot: `None` while something is still due
+    /// or started less than `settle` ago; else the problems (empty: all
+    /// fine) and the names of what runs.
+    pub fn health(&mut self, settle: Duration) -> Option<(Vec<String>, Vec<String>)> {
+        if !self.armed {
+            return None;
+        }
+        let now = Instant::now();
+        let mut problems = Vec::new();
+        let mut running = Vec::new();
+        for e in &mut self.entries {
+            let name = if e.spec.name.is_empty() { e.spec.cmd.join(" ") } else { e.spec.name.clone() };
+            if e.due.is_some() || e.starts.back().is_some_and(|t| now.duration_since(*t) < settle) {
+                return None;
+            }
+            let alive = e.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)));
+            if alive {
+                running.push(name);
+            } else if let Some(err) = &e.error {
+                problems.push(format!("{name} could not start ({err})"));
+            } else if e.starts.len() >= MAX_STARTS {
+                problems.push(format!("{name} keeps stopping"));
+            } else {
+                match e.last_exit {
+                    Some(Some(0)) | None => {}
+                    Some(Some(code)) => problems.push(format!("{name} stopped (exit {code})")),
+                    Some(None) => problems.push(format!("{name} was killed")),
+                }
+            }
+        }
+        Some((problems, running))
     }
 
     /// Entries as JSON (for `session.autostart`).
@@ -151,6 +190,7 @@ impl Neon {
                 && let Ok(Some(status)) = child.try_wait()
             {
                 e.child = None;
+                e.last_exit = Some(status.code());
                 let again = match e.spec.restart {
                     Restart::Always => true,
                     Restart::OnFailure => !status.success(),
@@ -185,8 +225,12 @@ impl Neon {
                     let e = &mut self.autostart.entries[i];
                     e.starts.push_back(now);
                     e.child = Some(child);
+                    e.error = None;
                 }
-                Err(e) => tracing::warn!("autostart {argv:?}: {e}"),
+                Err(err) => {
+                    tracing::warn!("autostart {argv:?}: {err}");
+                    self.autostart.entries[i].error = Some(err.to_string());
+                }
             }
         }
     }

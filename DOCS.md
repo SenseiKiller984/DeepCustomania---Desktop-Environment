@@ -144,7 +144,26 @@ Processes started through `process.spawn` get `NEONTV_SOCKET` pointing at the ru
 | `winit` | A window inside an existing Wayland or X11 desktop, for development | `neontv-compositor --backend winit` |
 | `headless` | Software rendering into memory, for tests, CI and screenshots; input is driven over IPC. Several sizes make several screens (`HEADLESS-1`, `HEADLESS-2`, …) | `neontv-compositor --backend headless --size 1920x1080,1280x1024` |
 
-In a real session `neontv-session` starts it ([15.1](#151-the-session-launcher)). `--backend auto` (the default) picks winit when `WAYLAND_DISPLAY` or `DISPLAY` is set and udev otherwise. Other flags: `--socket-name` (Wayland socket name), `--ipc-socket`, `--no-ipc`, `--config` (used until neontvd answers), and `--exec CMD` (repeatable) to start programs once ready.
+In a real session `neontv-session` starts it ([15.1](#151-the-session-launcher)). `--backend auto` (the default) picks winit when `WAYLAND_DISPLAY` or `DISPLAY` is set and udev otherwise. Other flags: `--socket-name` (Wayland socket name), `--ipc-socket`, `--no-ipc`, `--config` (used until neontvd answers), `--exec CMD` (repeatable) to start programs once ready, and `--boot` / `--no-boot` to force or skip NeonBoot ([4.1b](#41b-start-up-neonboot); the headless backend skips it unless asked).
+
+### 4.1b Start-up (NeonBoot)
+
+When the session starts (`boot.enabled`), NeonBoot covers every screen. First the NeonTV logo draws itself while the sound service plays its start-up sound (`shell.startup_animation`; any press skips it). Then a screen checks, live, that the desktop came up properly — each line turns green, amber (a warning) or red (a problem) as its answer comes in:
+
+| Check | Fine when | Otherwise |
+|---|---|---|
+| NeonTV service | neontvd answers | red after `boot.check_timeout_s`: Options, the Store and saving won't work |
+| Configuration | neontvd sent it (mode and theme shown) | amber: the files' configuration is used |
+| Screens | at least one (size, how many, how they are driven) | red: none found |
+| Controls | a keyboard, pointer, touch screen, tablet, gamepad or NeonRemote is connected | amber: none found |
+| Sound | the sound service answers (its output shown), or music and sounds are both off | amber: no music or sounds |
+| Start-up programs | every `session.autostart` program is running (or finished cleanly) | amber: which one could not start, stopped (and its exit code) or keeps stopping |
+| Storage | at least `boot.min_free_gib` free in your home | amber: installs and saving may fail |
+| Power | on mains, or the battery is above `boot.min_battery` % or charging | amber: plug in soon |
+
+The verdict follows: **Everything started perfectly.**, or how many warnings and problems there are (each also logged). With the notice (`boot.notice_title`, `boot.notice_text`; empty text hides it) and **Press A to continue**: A on a remote or gamepad, Enter or any key, or a click goes on to the grid (keys pressed while NeonBoot shows go nowhere else). With `shell.press_to_start = false` it goes on by itself shortly after everything passed — but it always waits when something is wrong. The sound service plays `boot_ok` or `boot_problem` with the verdict and `boot_continue` on the way out.
+
+`boot.state` gives the checks, the verdict and the last finished run (with how long it took); `boot.run` runs it again; `boot.continue` goes on (`force` even while checking). `boot.started`, `boot.checked` (the verdict) and `boot.done` are published as events, so the result can be kept or shown elsewhere.
 
 Programs the compositor starts (`--exec`, a channel's `exec`, hotkeys calling `process.spawn`) get `WAYLAND_DISPLAY`, `NEONTV_SOCKET`, `session.env`, and `DISPLAY` when X11 support is running. **X11 applications** run through [xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite) when it is installed (`session.xwayland = "auto"`, the default).
 
@@ -421,8 +440,8 @@ Top-level shell behaviour: which surface is "home" and start-up flow.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `shell.home` | enum | `"grid"` | Surface shown when nothing is focused and when "home" is pressed. Values: `grid` (The 4×3 channel grid), `store` (The Homebrew Store), `tty` (The Bare Bones TTY overlay). |
-| `shell.startup_animation` | boolean | `true` | Play the start-up animation and sound when the session starts. |
-| `shell.press_to_start` | boolean | `false` | Show a "press any button" title card before the grid appears. |
+| `shell.startup_animation` | boolean | `true` | Play NeonBoot's logo animation (with the start-up sound) when the session starts. |
+| `shell.press_to_start` | boolean | `true` | NeonBoot waits for a press (A, Enter, a click, any controller button) before the grid appears; off, it goes on by itself once every check passes (problems still wait). |
 | `shell.idle_attract_s` | integer | `0` | Seconds idle on the grid before channel banners start cycling; 0 disables. |
 | `shell.button_hints` | boolean | `true` | Show contextual button hints (for keyboard, mouse and gamepad) along the bottom edge. |
 
@@ -984,6 +1003,19 @@ NeonKeys, the on-screen keyboard.
 | `keys.height` | float | `0.38` | Height as a fraction of the screen (0.2–0.6). Range 0.2–0.6. |
 | `keys.resize_windows` | boolean | `true` | Shrink focused windows so the keyboard does not cover them. |
 
+#### `[boot]`
+
+NeonBoot, the start-up sequence and its health checks.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `boot.enabled` | boolean | `true` | Run NeonBoot when the session starts: the logo (`shell.startup_animation`), checks that every part of the desktop started, the notice, then "Press A to continue" (`shell.press_to_start`). |
+| `boot.notice_title` | string | `"Before you start"` | Title of the notice shown while booting. |
+| `boot.notice_text` | string | *(see `config get --layer defaults`)* | The notice (empty: none). |
+| `boot.check_timeout_s` | integer | `10` | Seconds a check may take before it counts as a problem. Range 1–120. |
+| `boot.min_free_gib` | float | `2.0` | Warn when the home directory has less free space than this (GiB). Range 0–1000. |
+| `boot.min_battery` | integer | `15` | Warn when the battery is below this (percent) and discharging. Range 0–100. |
+
 #### `[remote]`
 
 NeonRemote: IR-pointer remotes paired over Bluetooth (the kernel's hid-wiimote driver).
@@ -1112,6 +1144,9 @@ Clients can publish their own topics with `events.emit`. Topics in the daemon's 
 | `keys.pressed` | `key` |
 | `remote.connected` / `remote.disconnected` | `player` (and `virtual` for injected remotes) |
 | `remote.gesture` | `gesture`, `action` |
+| `boot.started` | `logo` — NeonBoot began |
+| `boot.checked` | `ok`, `summary`, `checks: [{id, label, status, detail}]`, `problems` — every check has answered |
+| `boot.done` | as `boot.checked`, plus `duration_ms` — NeonBoot gave way to the grid |
 | `display.changed` | `layout`, `screens: [{name, x, y, w, h, primary, mirror, channel}]` — the screens or their arrangement changed |
 | `display.night_light` | `temperature`, `strength` — night light's temperature changed |
 | `telemetry.sample` | as `telemetry.get` (without histories), every sample while `telemetry.enabled` |
@@ -1228,6 +1263,9 @@ A `Package` is `{id, backend, name, version, description, repo, installed, insta
 | `keys.show` / `keys.hide` / `keys.toggle` | – | shows or hides NeonKeys; the state |
 | `keys.press` | `key`: a character, or `backspace`, `enter`, `shift`, `space`, `left`, `right`, `page`, `hide` | presses a key of the panel; the state |
 | `keys.type` | `text` | types text (committed to a text field, else key presses); the state |
+| `boot.state` | – | `active`, `stage` (`logo`, `checks`, `leaving`), `elapsed_ms`, `ok`, `summary`, `checks`, `problems`, `last` (the last finished run) |
+| `boot.run` | – | starts NeonBoot again; the state |
+| `boot.continue` | `force` | goes on (as a press; `force` even while checking); the state |
 | `remote.state` | – | `enabled`, `calibrating`, `remotes: [{player, virtual, battery, address, ir_visible, gyro, held, accel, devices}]` |
 | `remote.inject` | `player` (default 1), `events: [{type: "button", button, pressed} \| {type: "ir", dots: [[x, y]…]} \| {type: "accel", x, y, z} \| {type: "gyro", x, y, z}]` (camera pixels 1024×768; each `ir`/`accel`/`gyro` event ends a report; `at_ms` offsets its time) | the state |
 | `remote.calibrate` | `corner`: `start` (targets on screen), `top_left`, `bottom_right` (record where the remote points for the target at 10 % / 90 %), `cancel`, `reset` | what was recorded; with both, the saved `calibration` |
@@ -1370,6 +1408,8 @@ Changes run as jobs, **one at a time**, because every system package manager hol
 | `mode_switch` | `mode.changed` |
 | `install_done` / `error` | `pkg.job.finished` succeeded / failed (not for cancelled jobs) |
 | `tile_grab` / `tile_drop` | a tile is picked up / put down (`channel.grabbed`, `channel.moved`, `channel.dropped`) |
+| `boot_ok` / `boot_problem` | NeonBoot's verdict: everything started perfectly / something did not (`boot.checked`) |
+| `boot_continue` | NeonBoot is left for the grid (`boot.done`) |
 
 **Jingles.** When a channel's preview card opens (`channel.preview`), its jingle plays: the channel's `jingle` file (relative to the sound pack or theme, or a path), or else a tune generated from its id — every channel has its own, the same each time: a few notes of a pentatonic scale with a rhythm and tempo chosen from the id, on a soft mallet voice over a quiet drone, resolving on the root or fifth. The music dips underneath; opening or closing the channel stops it. `audio.sfx.jingles` turns them off; `sound.jingle` plays one on demand.
 
@@ -1519,6 +1559,9 @@ install_done = "sounds/done.ogg"
 mode_switch = "sounds/mode.ogg"
 tile_grab = "sounds/grab.ogg"
 tile_drop = "sounds/drop.ogg"
+boot_ok = "sounds/boot-ok.ogg"
+boot_problem = "sounds/boot-problem.ogg"
+boot_continue = "sounds/boot-go.ogg"
 
 [music]                          # scene → loop; audio.bgm.tracks overrides these
 grid = "music/grid.ogg"

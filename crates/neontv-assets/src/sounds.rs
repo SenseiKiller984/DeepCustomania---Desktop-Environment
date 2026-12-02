@@ -20,6 +20,9 @@ pub const CUES: &[(&str, &str)] = &[
     ("error", "a package job fails"),
     ("tile_grab", "a tile is picked up to be moved"),
     ("tile_drop", "a moved tile is put down"),
+    ("boot_ok", "NeonBoot found everything started perfectly"),
+    ("boot_problem", "NeonBoot found a problem"),
+    ("boot_continue", "NeonBoot is left for the grid"),
 ];
 
 /// Music scenes.
