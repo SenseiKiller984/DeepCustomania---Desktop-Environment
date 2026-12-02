@@ -19,6 +19,8 @@
 
 pub mod audio;
 pub mod jingle;
+pub mod media;
+pub mod mixer;
 pub mod spectrum;
 
 use audio::Output;
@@ -31,6 +33,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -168,6 +171,12 @@ pub struct Service {
     capture_error: Option<String>,
     capture_retry: Instant,
     last_spectrum: Instant,
+    /// NeonMixer: pactl, its last state, and when that was read.
+    pactl: mixer::Pactl,
+    mix: Result<mixer::Snapshot, String>,
+    mix_at: Instant,
+    /// Media keys: MPRIS players.
+    media: media::Media,
 }
 
 impl std::fmt::Debug for Service {
@@ -226,6 +235,10 @@ impl Service {
             capture_error: None,
             capture_retry: Instant::now(),
             last_spectrum: Instant::now(),
+            pactl: mixer::Pactl::new(),
+            mix: Err("not read yet".into()),
+            mix_at: Instant::now(),
+            media: media::Media::default(),
         }
     }
 
@@ -254,11 +267,13 @@ impl Service {
             BridgeEvent::Connected => {
                 tracing::info!("connected to neontvd");
                 self.call("neontv.hello", json!({"client": "neontv-sound"}), Pending::Ignore("neontv.hello".into()));
-                self.call(
-                    "provider.register",
-                    json!({"namespace": "sound"}),
-                    Pending::Ignore("provider.register".into()),
-                );
+                for ns in ["sound", "mixer", "media"] {
+                    self.call(
+                        "provider.register",
+                        json!({"namespace": ns}),
+                        Pending::Ignore("provider.register".into()),
+                    );
+                }
                 self.call("events.subscribe", json!({"topics": TOPICS}), Pending::Ignore("events.subscribe".into()));
                 self.call("config.get", json!({}), Pending::Config);
             }
@@ -464,6 +479,157 @@ impl Service {
     fn tick(&mut self) {
         self.tick_music();
         self.tick_visualizer();
+        self.tick_mixer();
+    }
+
+    fn emit(&self, topic: &str, data: Value) {
+        let _ = self.bridge.notify("events.emit", json!({"topic": topic, "data": data}));
+    }
+
+    /// Re-read the mixer after a change (anyone's), at most every 150 ms.
+    fn tick_mixer(&mut self) {
+        self.pactl.watch();
+        if self.mix_at.elapsed() < Duration::from_millis(150) || !self.pactl.changed.swap(false, Ordering::Relaxed) {
+            return;
+        }
+        let before = self.mix.as_ref().ok().map(mixer::Snapshot::summary);
+        self.refresh_mixer();
+        let after = self.mix.as_ref().ok().map(mixer::Snapshot::summary);
+        if after.is_some() && before != after {
+            self.emit("mixer.changed", after.unwrap_or_default());
+        }
+    }
+
+    fn refresh_mixer(&mut self) {
+        self.mix = self.pactl.snapshot();
+        self.mix_at = Instant::now();
+    }
+
+    fn mixer_state(&self) -> Value {
+        match &self.mix {
+            Ok(s) => {
+                let mut v = json!(s);
+                v["available"] = json!(true);
+                v["summary"] = s.summary();
+                v
+            }
+            Err(e) => {
+                json!({"available": false, "error": e, "outputs": [], "inputs": [], "streams": [], "recordings": []})
+            }
+        }
+    }
+
+    /// `mixer.*`.
+    fn mixer_call(&mut self, method: &str, params: &Value) -> Result<Value, RpcError> {
+        use mixer::Target;
+        let bad = |e: String| RpcError::new(code::INTERNAL_ERROR, e);
+        self.refresh_mixer();
+        let snap = self.mix.clone().map_err(bad)?;
+        let osd = params["osd"].as_bool().unwrap_or(false);
+        let target_name = |default: &str| params["target"].as_str().unwrap_or(default).to_owned();
+        match method {
+            "mixer.state" => return Ok(self.mixer_state()),
+            "mixer.default" => {
+                let id = params["id"].as_str().ok_or_else(|| RpcError::invalid_params("`id` is required"))?;
+                let output = match params["kind"].as_str().unwrap_or("output") {
+                    "output" => true,
+                    "input" => false,
+                    k => return Err(RpcError::invalid_params(format!("kind is output or input, not {k:?}"))),
+                };
+                let known = if output { &snap.outputs } else { &snap.inputs };
+                if !known.iter().any(|d| d.id == id) {
+                    return Err(RpcError::new(code::NOT_FOUND, format!("no such device {id:?}")));
+                }
+                self.pactl.set_default(output, id).map_err(bad)?;
+            }
+            "mixer.volume" => {
+                let t = Target::parse(&target_name("output"), &snap).map_err(RpcError::invalid_params)?;
+                let (now, muted) = t.current(&snap).ok_or_else(|| RpcError::new(code::NOT_FOUND, "no such target"))?;
+                let step = self.cfg.as_ref().map_or(0.05, |c| c.audio.volume_step);
+                let delta = match &params["delta"] {
+                    Value::String(s) if s == "step" => Some(step),
+                    Value::String(s) if s == "-step" => Some(-step),
+                    v => v.as_f64(),
+                };
+                let value = match (params["value"].as_f64(), delta) {
+                    (Some(v), _) => v,
+                    (None, Some(d)) => now + d,
+                    (None, None) => return Err(RpcError::invalid_params("give `value` (0–1.5) or `delta`")),
+                };
+                self.pactl.set_volume(&t, value).map_err(bad)?;
+                // Turning it up unmutes.
+                if muted && delta.is_some_and(|d| d > 0.0) {
+                    self.pactl.set_mute(&t, Some(false)).map_err(bad)?;
+                }
+                self.after_mix_change(&t, osd);
+            }
+            "mixer.mute" | "mixer.mic_mute" => {
+                let default = if method == "mixer.mic_mute" { "input" } else { "output" };
+                let t = Target::parse(&target_name(default), &snap).map_err(RpcError::invalid_params)?;
+                self.pactl.set_mute(&t, params["muted"].as_bool()).map_err(bad)?;
+                self.after_mix_change(&t, osd);
+            }
+            "mixer.move" => {
+                let stream =
+                    params["stream"].as_u64().ok_or_else(|| RpcError::invalid_params("`stream` is required"))?;
+                let output =
+                    params["output"].as_str().ok_or_else(|| RpcError::invalid_params("`output` is required"))?;
+                if !snap.streams.iter().any(|s| s.index == stream) {
+                    return Err(RpcError::new(code::NOT_FOUND, format!("no stream {stream}")));
+                }
+                if !snap.outputs.iter().any(|d| d.id == output) {
+                    return Err(RpcError::new(code::NOT_FOUND, format!("no output {output:?}")));
+                }
+                self.pactl.move_stream(stream, output).map_err(bad)?;
+            }
+            _ => return Err(RpcError::method_not_found(method)),
+        }
+        self.refresh_mixer();
+        self.pactl.changed.store(false, Ordering::Relaxed);
+        if let Ok(s) = &self.mix {
+            self.emit("mixer.changed", s.summary());
+        }
+        Ok(self.mixer_state())
+    }
+
+    /// After a volume or mute change: the on-screen display, if asked for.
+    fn after_mix_change(&mut self, t: &mixer::Target, osd: bool) {
+        self.refresh_mixer();
+        let Ok(snap) = &self.mix else { return };
+        if !osd || !self.cfg.as_ref().is_none_or(|c| c.audio.osd) {
+            return;
+        }
+        let Some((value, muted)) = t.current(snap) else { return };
+        let (kind, label) = match t {
+            mixer::Target::Output(n) => ("volume", snap.outputs.iter().find(|d| &d.id == n).map(|d| d.label.clone())),
+            mixer::Target::Input(n) => ("mic", snap.inputs.iter().find(|d| &d.id == n).map(|d| d.label.clone())),
+            mixer::Target::Stream(i) => ("app", snap.streams.iter().find(|s| s.index == *i).map(|s| s.app.clone())),
+            mixer::Target::Recording(i) => {
+                ("app", snap.recordings.iter().find(|s| s.index == *i).map(|s| s.app.clone()))
+            }
+        };
+        self.emit("mixer.osd", json!({"kind": kind, "label": label, "value": value, "muted": muted}));
+    }
+
+    /// `media.*`: MPRIS players.
+    fn media_call(&mut self, method: &str, params: &Value) -> Result<Value, RpcError> {
+        let action = match method {
+            "media.state" => return Ok(self.media.state()),
+            "media.play_pause" => "PlayPause",
+            "media.play" => "Play",
+            "media.pause" => "Pause",
+            "media.next" => "Next",
+            "media.previous" => "Previous",
+            "media.stop" => "Stop",
+            _ => return Err(RpcError::method_not_found(method)),
+        };
+        let player =
+            self.media.command(action, params["player"].as_str()).map_err(|e| RpcError::new(code::NOT_FOUND, e))?;
+        self.emit(
+            "media.command",
+            json!({"action": action, "player": player.name, "title": player.title, "artist": player.artist}),
+        );
+        Ok(json!({"player": player, "action": action}))
     }
 
     fn tick_music(&mut self) {
@@ -606,6 +772,8 @@ impl Service {
         }
         match method {
             "sound.state" => Ok(self.state()),
+            m if m.starts_with("mixer.") => self.mixer_call(m, params),
+            m if m.starts_with("media.") => self.media_call(m, params),
             "sound.cues" => Ok(json!({
                 "pack": self.lib.pack_name(),
                 "cues": self.lib.cues(),

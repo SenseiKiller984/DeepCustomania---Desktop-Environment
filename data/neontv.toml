@@ -882,11 +882,92 @@ description = "Next mode"
 [hotkeys.bindings."$leader+grave".params]
 delta = 1
 
+[hotkeys.bindings.XF86AudioLowerVolume]
+call = "mixer.volume"
+repeat = false
+on_release = false
+modes = []
+description = "Volume down"
+
+[hotkeys.bindings.XF86AudioLowerVolume.params]
+delta = "-step"
+osd = true
+
+[hotkeys.bindings.XF86AudioMicMute]
+call = "mixer.mic_mute"
+repeat = false
+on_release = false
+modes = []
+description = "Mute or unmute the microphone"
+
+[hotkeys.bindings.XF86AudioMicMute.params]
+osd = true
+
+[hotkeys.bindings.XF86AudioMute]
+call = "mixer.mute"
+repeat = false
+on_release = false
+modes = []
+description = "Mute or unmute"
+
+[hotkeys.bindings.XF86AudioMute.params]
+osd = true
+
+[hotkeys.bindings.XF86AudioNext]
+call = "media.next"
+repeat = false
+on_release = false
+modes = []
+description = "Next track"
+
+[hotkeys.bindings.XF86AudioPause]
+call = "media.pause"
+repeat = false
+on_release = false
+modes = []
+description = "Pause"
+
+[hotkeys.bindings.XF86AudioPlay]
+call = "media.play_pause"
+repeat = false
+on_release = false
+modes = []
+description = "Play or pause"
+
+[hotkeys.bindings.XF86AudioPrev]
+call = "media.previous"
+repeat = false
+on_release = false
+modes = []
+description = "Previous track"
+
+[hotkeys.bindings.XF86AudioRaiseVolume]
+call = "mixer.volume"
+repeat = false
+on_release = false
+modes = []
+description = "Volume up"
+
+[hotkeys.bindings.XF86AudioRaiseVolume.params]
+delta = "step"
+osd = true
+
+[hotkeys.bindings.XF86AudioStop]
+call = "media.stop"
+repeat = false
+on_release = false
+modes = []
+description = "Stop"
+
 # Sound effects and background music.
 [audio]
 # Output device for shell sounds: `default` or part of an ALSA device name (PipeWire and
 # PulseAudio sinks appear through their ALSA plugins).
 output_device = "default"
+# NeonMixer: show the volume on screen when it changes from the keyboard, a remote or a pad.
+osd = true
+# How much the volume keys change the volume (0.01–0.25).
+volume_step = 0.05
 
 # Sound effects.
 [audio.sfx]

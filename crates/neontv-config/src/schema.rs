@@ -1360,6 +1360,16 @@ fn default_bindings() -> BTreeMap<String, Binding> {
     add("$leader+O", bind("channel.open", json!({"channel": "settings"}), "Open Options"));
     add("$leader+E", bind("channel.open", json!({"channel": "files"}), "Open Storage"));
     add("$leader+Q", bind("window.close", Value::Null, "Close the focused window"));
+    // Media keys (NeonMixer and MPRIS players).
+    add("XF86AudioRaiseVolume", bind("mixer.volume", json!({"delta": "step", "osd": true}), "Volume up"));
+    add("XF86AudioLowerVolume", bind("mixer.volume", json!({"delta": "-step", "osd": true}), "Volume down"));
+    add("XF86AudioMute", bind("mixer.mute", json!({"osd": true}), "Mute or unmute"));
+    add("XF86AudioMicMute", bind("mixer.mic_mute", json!({"osd": true}), "Mute or unmute the microphone"));
+    add("XF86AudioPlay", bind("media.play_pause", Value::Null, "Play or pause"));
+    add("XF86AudioPause", bind("media.pause", Value::Null, "Pause"));
+    add("XF86AudioStop", bind("media.stop", Value::Null, "Stop"));
+    add("XF86AudioNext", bind("media.next", Value::Null, "Next track"));
+    add("XF86AudioPrev", bind("media.previous", Value::Null, "Previous track"));
     add("$leader+grave", bind("mode.cycle", json!({"delta": 1}), "Next mode"));
     add("$leader+Shift+grave", bind("mode.cycle", json!({"delta": -1}), "Previous mode"));
     for (key, mode) in [
@@ -1468,6 +1478,12 @@ section! {
         pub bgm: Bgm,
         /// Audio Visualizer capture.
         pub visualizer: Visualizer,
+        /// NeonMixer: show the volume on screen when it changes from the keyboard, a remote or a pad.
+        #[default = true]
+        pub osd: bool,
+        /// How much the volume keys change the volume (0.01–0.25).
+        #[default = 0.05]
+        pub volume_step: f64,
     }
 }
 

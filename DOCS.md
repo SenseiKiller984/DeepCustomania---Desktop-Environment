@@ -806,6 +806,8 @@ Sound effects and background music.
 | `audio.visualizer.rate` | integer | `22050` | Capture sample rate in Hz. |
 | `audio.visualizer.bands` | integer | `24` | Number of spectrum bands. |
 | `audio.visualizer.fps` | integer | `20` | Spectrum updates per second. |
+| `audio.osd` | boolean | `true` | NeonMixer: show the volume on screen when it changes from the keyboard, a remote or a pad. |
+| `audio.volume_step` | float | `0.05` | How much the volume keys change the volume (0.01–0.25). Range 0.01–0.25. |
 
 #### `[fonts]`
 
