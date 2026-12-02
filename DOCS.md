@@ -169,6 +169,8 @@ Focus-mode windows are sized to the focus area (`focus.letterbox` with `display.
 * **Layout:** `grid.columns × grid.rows` tiles of `grid.tile_aspect`, separated by `grid.gap`, inside `grid.margin` of the safe area (`display.aspect`, `display.safe_area_margin`). The corner buttons sit below the grid; page arrows and dots appear when there is more than one page.
 * **Live previews:** each channel's main window is drawn scaled into its tile. Previewed windows get frame callbacks at `grid.thumbnail_fps`, windows in focus every frame, and hidden windows once a second, so apps off screen do not render at full rate. `grid.live_previews = false` shows channel art instead.
 * **Motion:** a hovered tile grows and lifts (`grid.hover_scale`, `grid.hover_lift`, `animation.transitions.tile_hover`, a spring by default). Pages slide (`page_flip`). Opening a channel zooms its tile to full screen (`channel_open`, `focus.zoom_from_tile`) and closing zooms back (`channel_close`). `animation.enabled` and `animation.speed` apply to all of them.
+* **Preview cards (NeonPreview):** activating a tile (click, Enter, a pad's or remote's A) first zooms it to its preview card, with `focus.preview_card` on (the default): a large card showing the channel's running window, or its banner slowly panning, or its icon floating, with a light sweeping across, its title, and **Menu** and **Start** underneath. The grid stays dimly visible behind. The channel's jingle plays ([9](#9-sound-service)). Start (or Enter, A) zooms on from the card into the channel; Menu (or Escape, B) returns to the grid; Left and Right choose between them. `channel.open` — from scripts, hotkeys and corner buttons — opens directly, without a card. A channel on an extended screen opens there.
+* **Moving tiles:** hold the pointer button on a tile (`focus.drag_hold_ms`, 450 ms by default; a pad's or remote's A works the same way) to pick it up: it follows the pointer, its slot empties and the slot under it lights up; resting at the left or right edge flips the page. Releasing drops it there, swapping with whatever channel was in that slot. From the keyboard, `grid.grab` (bind it to a key) picks up the selected tile, the arrows move it, Enter drops it and Escape puts it back. Pinned channels' new places are saved to `channels.pinned` in your file.
 * **Modes:** Bare Bones draws a wireframe grid in `barebones.outline_color` on `barebones.background`, without previews, outlines the focused window and shows the console ([4.7](#47-bare-bones-console)). Store mode makes `grid.home` open the Store channel. Advanced and Expert show telemetry ([4.8](#48-telemetry)).
 
 ### 4.4 Input
@@ -178,7 +180,8 @@ On the grid (no window has keyboard focus):
 | Input | Action |
 |---|---|
 | Pointer over a tile or button | Hover emphasis |
-| Left click | Open the channel, press the corner button, or flip the page (arrows) |
+| Left click (on release) | Show the channel's preview card, press the corner button, or flip the page (arrows); on a card, Menu or Start |
+| Hold on a tile | Pick it up to move it ([4.3](#43-the-grid)) |
 | Scroll | Flip pages |
 | Arrow keys | Move the selection, across pages; Down from the bottom row reaches the corner buttons |
 | Enter, Space | Activate the selection |
@@ -546,6 +549,7 @@ Which channels exist and how windows are assigned to them.
 | `channels.pinned[].app_id` | string | `""` | Wayland `app_id` (or X11 class) whose windows belong to this channel. |
 | `channels.pinned[].icon` | string | `""` | Icon name. |
 | `channels.pinned[].banner` | string | `""` | Banner image or animated banner (relative to the theme or absolute). |
+| `channels.pinned[].jingle` | string | `""` | Jingle played on the preview card (an audio file, relative to the theme or absolute); empty plays the channel's own generated jingle. |
 | `channels.pinned[].preview` | enum | `"live"` | What the tile shows. Values: `icon`, `banner`, `live` (Live thumbnail of the channel's window, falling back to the banner), `monitor` (Live CPU/memory graphs), `visualizer` (Live audio spectrum). |
 | `channels.pinned[].page` | integer | `0` | Page index (0-based). |
 | `channels.pinned[].slot` | integer (optional) |  | Slot on the page (0-based, row-major). Omit to take the first free slot. |
@@ -570,6 +574,8 @@ Focus mode: a channel opened full screen.
 | `focus.back_button_placement.output` | string | `"focused"` | Output to show on: `focused`, `primary`, `all` or a connector name such as `DP-1`. |
 | `focus.letterbox` | boolean | `false` | Letterbox focused channels to `display.aspect`. |
 | `focus.return_to_grid_on_close` | boolean | `true` | Return to the grid when the last window of a focused channel closes. |
+| `focus.preview_card` | boolean | `true` | Opening a channel from its tile shows its preview card first (banner, jingle, Start and Menu); `channel.open` always opens directly. |
+| `focus.drag_hold_ms` | integer | `450` | Hold the pointer button on a tile this long (ms) to pick it up and drag it to another slot; 0 disables. |
 
 #### `[windows]`
 
@@ -749,6 +755,7 @@ Sound effects and background music.
 | `audio.sfx.pack` | string | `"theme"` | Sound pack: `theme` uses the theme pack's sounds, or a pack name. |
 | `audio.sfx.cues` | map of string | `{}` | Per-cue file overrides: cue name (`tile_hover`, `tile_select`, `back`, `page_flip`, `error`, `startup`, `install_done`, …) → audio file. |
 | `audio.sfx.pitch_variation` | float | `0.04` | Random pitch variation applied to repeated cues (0–0.5). Range 0–0.5. |
+| `audio.sfx.jingles` | boolean | `true` | Play channel jingles on preview cards. |
 | **`audio.bgm`** | table | | Background music. |
 | `audio.bgm.enabled` | boolean | `true` | Play background music on shell surfaces. |
 | `audio.bgm.volume` | float | `0.35` | Music volume (0–1). Range 0–1. |
@@ -1035,8 +1042,12 @@ Clients can publish their own topics with `events.emit`. Topics in the daemon's 
 |---|---|
 | `window.opened` | `window`, `app_id`, `title`, `channel` (null for system prompts), `created_channel`, or `prompt: true` |
 | `window.closed` | `window`, `channel`, `channel_removed` |
-| `channel.opened` | `channel`, `kind` |
-| `channel.closed` | `channel` |
+| `channel.opened` | `channel`, `kind` (and `screen` for a channel on an extended screen) |
+| `channel.preview` | `channel`, `kind`, `title`, `jingle` — its preview card opened |
+| `channel.grabbed` | `channel`, `page`, `slot` — a tile was picked up |
+| `channel.moved` | `channel`, `page`, `slot`, `swapped_with` — a tile was dropped in a new place |
+| `channel.dropped` | `moved: false` — a tile was put back where it was |
+| `channel.closed` | `channel` (`preview: true` when a preview card closed) |
 | `grid.page` | `page` |
 | `grid.hover` | `target` (`{kind: "tile", page, slot}`, `corner_left`, `page_next`, `back`, …), `channel` — the pointer or selection moved onto it |
 | `compositor.frame` | `fps`, `avg_ms`, `max_ms`, once a second while `telemetry.enabled` |
@@ -1140,9 +1151,11 @@ A `Package` is `{id, backend, name, version, description, repo, installed, insta
 | `grid.page` | `delta` (default 1) or `index` | `page` |
 | `grid.select` | `direction`: `left`\|`right`\|`up`\|`down` | `selection` |
 | `grid.activate` | – | `action` taken for the selection |
-| `grid.state` | – | `view`, `page`, `pages`, `selection`, `hover`, `layout`, `tiles` |
+| `grid.state` | – | `view` (`grid`, `focus` or `preview` with its `channel`), `page`, `pages`, `selection`, `hover`, `layout`, `tiles` (with `dragging`, `drop_target`), `drag` (`channel`, `from`, `over`), `preview` (`channel`, `rect`, `progress`, `buttons`) |
 | `channel.list` | – | channels with `kind`, `page`, `slot`, `windows`, `overlays`, `focused` |
-| `channel.open` | `channel`, or `page` + `slot` | `channel`; starts its `exec` when it has no window |
+| `channel.open` | `channel`, or `page` + `slot` | `channel`; starts its `exec` when it has no window (no preview card) |
+| `channel.preview` | `channel` | shows its preview card; the grid state |
+| `grid.grab` | – | picks up the selected (or hovered) tile, or drops the one carried; `grabbed`, `state` |
 | `channel.close` | – | `true` (back to the grid) |
 | `channel.move` | `channel`, `page`, `slot` | `true`; swaps with whatever is there |
 | `window.list` | – | windows with `id`, `app_id`, `title`, `channel`, `presentation`, `geometry`, `focused`, `screen` (the extended screen it shows on) |
@@ -1155,6 +1168,7 @@ A `Package` is `{id, backend, name, version, description, repo, installed, insta
 | `compositor.tablet` | `x`, `y`, `pressure` (0–1), `down` (tip), `out` (leave proximity) | moves the virtual tablet's pen; `near`, `down`, `x`, `y` |
 | `compositor.pointer` | `x`, `y` | synthetic pointer motion; returns position and hover |
 | `compositor.click` | `x`?, `y`?, `button`? | synthetic click |
+| `compositor.button` | `pressed`, `button`? (default left) | synthetic press or release (hold to drag); `view`, `drag` |
 | `compositor.key` | `codes`: evdev key codes | synthetic key presses (pressed in order, released in reverse); returns `view`, `selection`, `mode` |
 | `session.exit` | – | `true`; stops the compositor |
 | `session.autostart` | – | autostart entries: `name`, `cmd`, `restart`, `running`, `pid`, `starts`, `pending` |
@@ -1168,8 +1182,9 @@ The synthetic input methods exist for automation and tests (the headless backend
 | Method | Params | Result |
 |---|---|---|
 | `sound.play` | `cue` or `file`, `volume`? (× `audio.sfx.volume`), `pitch`? (playback speed) | `played`, `cue`, `file`, `audible`, or `reason` when nothing played |
-| `sound.state` | – | `output`, `output_error`, `audible`, `devices`, `sfx` (`enabled`, `pack`, `played`, `last`), `music` (`enabled`, `scene`, `track`, `volume`, `ducked`, `error`), `visualizer` (`enabled`, `active`, `capturing`, `error`) |
+| `sound.state` | – | `output`, `output_error`, `audible`, `devices`, `sfx` (`enabled`, `pack`, `played`, `last`), `jingle` (the channel whose jingle is playing), `music` (`enabled`, `scene`, `track`, `volume`, `ducked`, `error`), `visualizer` (`enabled`, `active`, `capturing`, `error`) |
 | `sound.cues` | – | `pack`, `cues: {cue: file}`, `tracks: {scene: file}`, `available: [{cue, when}]` |
+| `sound.jingle` | `channel` (its generated tune) or `file` | `played`, `channel`, `generated`, `seconds`, `notes`, `audible` |
 | `sound.visualizer` | `active` (default `true`) | the visualiser state; `true` leases capture for 5 s (renew to keep it), `false` stops it |
 
 **Store** (provided by `neontv-store` while the Store runs, see [8.6](#86-the-store-app))
@@ -1287,6 +1302,9 @@ Changes run as jobs, **one at a time**, because every system package manager hol
 | `page_flip` | `grid.page` |
 | `mode_switch` | `mode.changed` |
 | `install_done` / `error` | `pkg.job.finished` succeeded / failed (not for cancelled jobs) |
+| `tile_grab` / `tile_drop` | a tile is picked up / put down (`channel.grabbed`, `channel.moved`, `channel.dropped`) |
+
+**Jingles.** When a channel's preview card opens (`channel.preview`), its jingle plays: the channel's `jingle` file (relative to the sound pack or theme, or a path), or else a tune generated from its id — every channel has its own, the same each time: a few notes of a pentatonic scale with a rhythm and tempo chosen from the id, on a soft mallet voice over a quiet drone, resolving on the root or fifth. The music dips underneath; opening or closing the channel stops it. `audio.sfx.jingles` turns them off; `sound.jingle` plays one on demand.
 
 **Music.** Each scene (`grid`, `store`, `settings`, `files`) loops `audio.bgm.tracks.<scene>`, else the pack's `[music]` track (the built-in pack has none). Opening the Store, Options or Storage channel switches scene with an `audio.bgm.fade_ms` cross-fade; opening an app channel fades the music out when `audio.bgm.duck_in_channels` is on and pauses it, and returning to the grid brings it back. In Store mode the home scene is `store`.
 
@@ -1432,6 +1450,8 @@ page_flip = "sounds/page.ogg"
 error = "sounds/error.ogg"
 install_done = "sounds/done.ogg"
 mode_switch = "sounds/mode.ogg"
+tile_grab = "sounds/grab.ogg"
+tile_drop = "sounds/drop.ogg"
 
 [music]                          # scene → loop; audio.bgm.tracks overrides these
 grid = "music/grid.ogg"

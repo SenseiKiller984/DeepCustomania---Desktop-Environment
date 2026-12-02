@@ -18,6 +18,8 @@ pub const CUES: &[(&str, &str)] = &[
     ("mode_switch", "the mode changes"),
     ("install_done", "a package job finishes successfully"),
     ("error", "a package job fails"),
+    ("tile_grab", "a tile is picked up to be moved"),
+    ("tile_drop", "a moved tile is put down"),
 ];
 
 /// Music scenes.
@@ -81,6 +83,17 @@ impl SoundLibrary {
         }
         let t = self.theme.as_ref()?;
         t.file(t.manifest.music.get(scene)?)
+    }
+
+    /// A file inside the sound pack (or the theme, or the built-in pack),
+    /// for jingles and other theme-relative paths; absolute and `~` paths
+    /// as they are.
+    pub fn pack_file(&self, rel: &str) -> Option<PathBuf> {
+        let p = neontv_config::xdg::expand(rel);
+        if p.is_absolute() {
+            return p.is_file().then_some(p);
+        }
+        [&self.sfx, &self.theme, &self.builtin].into_iter().flatten().find_map(|t| t.file(rel))
     }
 
     /// Every known cue with its resolved file.

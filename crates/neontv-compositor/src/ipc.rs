@@ -18,7 +18,7 @@ use std::time::Duration;
 pub const NAMESPACES: &[&str] = &["grid", "channel", "window", "compositor", "session", "telemetry", "display"];
 
 #[derive(Debug)]
-enum Pending {
+pub(crate) enum Pending {
     ConfigGet,
     Ignore(String),
     /// The all-topics subscription that feeds the Bare Bones console.
@@ -60,7 +60,7 @@ impl Ipc {
         self.bridge.as_ref().is_some_and(Bridge::is_connected)
     }
 
-    fn call(&mut self, method: &str, params: Value, pending: Pending) {
+    pub(crate) fn call(&mut self, method: &str, params: Value, pending: Pending) {
         if let Some(b) = &self.bridge
             && let Ok(id) = b.call(method, params)
         {
@@ -369,6 +369,8 @@ impl Neon {
             "hover": self.grid.hover(),
             "layout": self.grid.layout,
             "tiles": frame.tiles,
+            "drag": self.grid.drag(),
+            "preview": frame.preview,
         })
     }
 
@@ -461,6 +463,38 @@ impl Neon {
                 params::<P>(p).map(|P { history }| self.telemetry_json(history))
             }
             "channel.list" => Ok(self.channels_json()),
+            "channel.preview" => {
+                #[derive(Deserialize, Default)]
+                #[serde(default)]
+                struct P {
+                    channel: String,
+                }
+                params::<P>(p).and_then(|P { channel }| {
+                    self.preview_channel(&channel).map_err(|e| RpcError::new(code::NOT_FOUND, e))?;
+                    Ok(self.state_json())
+                })
+            }
+            "grid.grab" => {
+                let picked = self.grab_toggle();
+                Ok(json!({"grabbed": picked, "state": self.state_json()}))
+            }
+            "compositor.button" => {
+                #[derive(Deserialize, Default)]
+                #[serde(default)]
+                struct P {
+                    button: Option<u32>,
+                    pressed: bool,
+                }
+                params::<P>(p).map(|P { button, pressed }| {
+                    let state = if pressed {
+                        smithay::backend::input::ButtonState::Pressed
+                    } else {
+                        smithay::backend::input::ButtonState::Released
+                    };
+                    self.pointer_button(button.unwrap_or(0x110), state, now as u32);
+                    json!({"view": self.grid.view(), "drag": self.grid.drag()})
+                })
+            }
             "channel.open" => {
                 #[derive(Deserialize, Default)]
                 #[serde(default)]

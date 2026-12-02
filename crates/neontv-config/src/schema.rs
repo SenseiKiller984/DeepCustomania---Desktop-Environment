@@ -666,6 +666,8 @@ section! {
         pub icon: String,
         /// Banner image or animated banner (relative to the theme or absolute).
         pub banner: String,
+        /// Jingle played on the preview card (an audio file, relative to the theme or absolute); empty plays the channel's own generated jingle.
+        pub jingle: String,
         /// What the tile shows.
         pub preview: PreviewKind,
         /// Page index (0-based).
@@ -693,6 +695,7 @@ fn channel(
         app_id: app_id.into(),
         icon: format!("neontv-{id}"),
         banner: String::new(),
+        jingle: String::new(),
         preview,
         page: 0,
         slot: Some(slot),
@@ -762,6 +765,12 @@ section! {
         /// Return to the grid when the last window of a focused channel closes.
         #[default = true]
         pub return_to_grid_on_close: bool,
+        /// Opening a channel from its tile shows its preview card first (banner, jingle, Start and Menu); `channel.open` always opens directly.
+        #[default = true]
+        pub preview_card: bool,
+        /// Hold the pointer button on a tile this long (ms) to pick it up and drag it to another slot; 0 disables.
+        #[default = 450]
+        pub drag_hold_ms: u32,
     }
 }
 
@@ -1184,6 +1193,9 @@ section! {
         /// Random pitch variation applied to repeated cues (0–0.5).
         #[default = 0.04]
         pub pitch_variation: f64,
+        /// Play channel jingles on preview cards.
+        #[default = true]
+        pub jingles: bool,
     }
 }
 

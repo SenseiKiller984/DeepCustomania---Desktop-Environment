@@ -65,5 +65,7 @@ page_flip = "sounds/page_flip.wav"
 error = "sounds/error.wav"
 install_done = "sounds/install_done.wav"
 mode_switch = "sounds/mode_switch.wav"
+tile_grab = "sounds/tile_grab.wav"
+tile_drop = "sounds/tile_drop.wav"
 
 [music]

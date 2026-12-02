@@ -100,15 +100,35 @@ impl Neon {
         let serial = SERIAL_COUNTER.next_serial();
         let now = self.now();
         let pos = self.pointer_location;
+        // Releasing on the shell: drop a dragged tile, or activate what was
+        // pressed if the pointer is still on it.
+        if state == ButtonState::Released && button == BTN_LEFT && (self.press.is_some() || self.grid.drag().is_some())
+        {
+            let press = self.press.take();
+            if self.grid.drag().is_some() {
+                self.drop_tile();
+            } else if let Some(p) = press {
+                let target = self.grid.target_at(neontv_grid::Point::new(pos.x, pos.y));
+                if target == Some(p.target) {
+                    let action = self.grid.activate(p.target, now);
+                    self.perform(action);
+                }
+            }
+            self.dirty = true;
+            return;
+        }
         if state == ButtonState::Pressed && !pointer.is_grabbed() && !self.modal() {
             let target = self.grid.target_at(neontv_grid::Point::new(pos.x, pos.y));
-            let in_grid = matches!(self.grid.view(), View::Grid) || self.grid.zooming(now);
-            if in_grid {
+            let on_shell = matches!(self.grid.view(), View::Grid | View::Preview(_)) || self.grid.zooming(now);
+            if on_shell {
                 if button == BTN_LEFT
                     && let Some(t) = target
                 {
-                    let action = self.grid.activate(t, now);
-                    self.perform(action);
+                    // Activation waits for the release; holding a tile
+                    // picks it up.
+                    self.press_id += 1;
+                    self.press = Some(Press { id: self.press_id, target: t, pos, at: now });
+                    self.schedule_pickup(self.press_id);
                 }
                 self.dirty = true;
                 return;
@@ -275,11 +295,18 @@ impl Neon {
                 self.announce_hover();
             }
             KeyAction::Activate => {
-                let action = self.grid.activate_selection(now);
-                self.perform(action);
+                if self.grid.drag().is_some() {
+                    self.drop_tile();
+                } else {
+                    let action = self.grid.activate_selection(now);
+                    self.perform(action);
+                }
             }
             KeyAction::Back => {
-                if matches!(self.grid.view(), View::Focus(_)) {
+                if self.grid.drag().is_some() {
+                    self.grid.drag_cancel();
+                    self.ipc.emit("channel.dropped", serde_json::json!({"moved": false}));
+                } else if matches!(self.grid.view(), View::Focus(_) | View::Preview(_)) {
                     self.close_channel();
                 }
             }
@@ -295,6 +322,109 @@ impl Neon {
             }
         }
         self.dirty = true;
+    }
+
+    /// After `focus.drag_hold_ms`, a press still resting on a tile picks
+    /// it up.
+    fn schedule_pickup(&mut self, id: u64) {
+        let hold = self.cfg.focus.drag_hold_ms;
+        if hold == 0 {
+            return;
+        }
+        let timer =
+            smithay::reexports::calloop::timer::Timer::from_duration(std::time::Duration::from_millis(hold.into()));
+        let _ = self.loop_handle.insert_source(timer, move |_, _, neon| {
+            if let Some(p) = neon.press.clone()
+                && p.id == id
+                && let Target::Tile { page, slot } = p.target
+            {
+                let moved = (neon.pointer_location - p.pos).to_f64();
+                let still = moved.x.hypot(moved.y) < 24.0;
+                let now = neon.now();
+                if still
+                    && neon.grid.drag_start(
+                        page,
+                        slot,
+                        neontv_grid::Point::new(neon.pointer_location.x, neon.pointer_location.y),
+                        now,
+                    )
+                {
+                    neon.press = None;
+                    let ch = neon.grid.drag().map(|d| d.channel.clone());
+                    neon.ipc.emit("channel.grabbed", serde_json::json!({"channel": ch, "page": page, "slot": slot}));
+                    neon.dirty = true;
+                }
+            }
+            smithay::reexports::calloop::timer::TimeoutAction::Drop
+        });
+    }
+
+    /// Drop the dragged tile where it is, swapping with what is there.
+    pub fn drop_tile(&mut self) {
+        let now = self.now();
+        let Some((channel, page, slot)) = self.grid.drag_drop(now) else {
+            self.ipc.emit("channel.dropped", serde_json::json!({"moved": false}));
+            self.dirty = true;
+            return;
+        };
+        let other = self.grid.channels.at(page, slot).map(|c| c.id.clone());
+        if let Err(e) = self.grid.channels.move_channel(&channel, page, slot) {
+            tracing::warn!("{e}");
+            return;
+        }
+        self.save_positions(&[Some(channel.clone()), other.clone()]);
+        self.ipc.emit(
+            "channel.moved",
+            serde_json::json!({"channel": channel, "page": page, "slot": slot, "swapped_with": other}),
+        );
+        self.dirty = true;
+    }
+
+    /// Save the positions of moved pinned channels (`channels.pinned`).
+    fn save_positions(&mut self, ids: &[Option<String>]) {
+        let mut pinned = self.cfg.channels.pinned.clone();
+        let mut changed = false;
+        for spec in pinned.iter_mut() {
+            if !ids.iter().flatten().any(|i| *i == spec.id) {
+                continue;
+            }
+            if let Some(ch) = self.grid.channels.get(&spec.id)
+                && (spec.page != ch.page || spec.slot != Some(ch.slot))
+            {
+                spec.page = ch.page;
+                spec.slot = Some(ch.slot);
+                changed = true;
+            }
+        }
+        if changed && self.ipc.connected() {
+            self.cfg.channels.pinned = pinned.clone();
+            let value = serde_json::to_value(&pinned).unwrap_or_default();
+            self.ipc.call(
+                "config.set",
+                serde_json::json!({"path": "channels.pinned", "value": value, "persist": true}),
+                crate::ipc::Pending::Ignore("channels.pinned".into()),
+            );
+        }
+    }
+
+    /// `grid.grab`: pick up the selected (or hovered) tile, or drop the one
+    /// being carried.
+    pub fn grab_toggle(&mut self) -> bool {
+        let now = self.now();
+        if self.grid.drag().is_some() {
+            self.drop_tile();
+            return false;
+        }
+        let pos = self.pointer_location;
+        let target = self.grid.selection().or(self.grid.hover());
+        let Some(Target::Tile { page, slot }) = target else { return false };
+        let picked = self.grid.drag_start(page, slot, neontv_grid::Point::new(pos.x, pos.y), now);
+        if picked {
+            let ch = self.grid.drag().map(|d| d.channel.clone());
+            self.ipc.emit("channel.grabbed", serde_json::json!({"channel": ch, "page": page, "slot": slot}));
+        }
+        self.dirty = true;
+        picked
     }
 
     /// Carry out a grid action.
@@ -314,7 +444,22 @@ impl Neon {
                 self.invoke(&b.call, b.params.unwrap_or(serde_json::Value::Null));
             }
             Action::Back => self.close_channel(),
+            Action::Preview(id) => {
+                if let Err(e) = self.preview_channel(&id) {
+                    tracing::warn!("{e}");
+                }
+            }
         }
         self.dirty = true;
     }
+}
+
+/// A pointer press on the shell, waiting for its release (or the hold that
+/// picks a tile up).
+#[derive(Clone, Debug)]
+pub struct Press {
+    pub id: u64,
+    pub target: Target,
+    pub pos: Point<f64, Logical>,
+    pub at: f64,
 }

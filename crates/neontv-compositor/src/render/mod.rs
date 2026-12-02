@@ -833,6 +833,8 @@ where
         return (items, Color32F::new(0.0, 0.0, 0.0, 1.0));
     }
     let now = neon.now();
+    // A tile held at a page edge flips the page after a moment.
+    neon.grid.drag_tick(now);
     let frame = neon.grid.frame(now);
     let placed = neon.placements(&frame);
     let prompts: Vec<(Placed, smithay::desktop::Window)> = neon
@@ -950,8 +952,11 @@ where
             if !t.rect.intersects(&out) {
                 continue;
             }
-            let key = format!("tile/{}/{}", t.page, t.slot);
+            let key = if t.dragging { "tile/held".to_owned() } else { format!("tile/{}/{}", t.page, t.slot) };
             let channel = t.channel.as_ref().and_then(|c| neon.grid.channels.get(c));
+            if t.drop_target && !bare {
+                sc.outline(&format!("{key}/drop"), t.rect.inset(-4.0, -4.0, -4.0, -4.0), 3.0, pal.accent.to_f32());
+            }
             if bare {
                 let c = cfg.barebones.outline_color.to_f32();
                 let a = if channel.is_some() { 1.0 } else { 0.35 };
@@ -1216,6 +1221,147 @@ where
         // Advanced/Expert metric chips.
         if cfg.telemetry.enabled {
             overlay::chips(&mut sc, assets, cfg, &pal, &neon.telemetry, layout.safe, ga);
+        }
+    }
+
+    // ── preview card ──
+    if let Some(pv) = &frame.preview
+        && !bare
+        && let Some(ch) = neon.grid.channels.get(&pv.channel).cloned()
+    {
+        animated = true;
+        let r = pv.rect;
+        let k = "preview";
+        let t = now / 1000.0;
+        let grow = r.h / layout.tile_h.max(1.0);
+        let fcfg = &cfg.theme.frame;
+        let radius = fcfg.radius.max(0.0);
+        let pad = fcfg.width.max(0.0) + 0.3 * radius;
+        let glow = assets.glow(scale);
+        let tile_panel = panel_nine(assets, radius, scale, pal.surface);
+        let frame_hover = assets.frame(FrameState::Hover, scale);
+        if let Some(g) = &glow {
+            sc.nine(&format!("{k}/glow"), g, r.inset(-8.0, -8.0, -8.0, -8.0), pv.progress, false);
+        }
+        if let Some(p) = &tile_panel {
+            sc.nine(&format!("{k}/bg"), p, r, 1.0, true);
+        }
+        let inner = r.inset(pad * grow, pad * grow, pad * grow, pad * grow);
+        // The channel's window when it runs, else its banner (slowly
+        // drifting) or its icon (floating).
+        let window = ch.main_window().and_then(|id| neon.windows.get(&id).map(|e| (id, e.window.clone())));
+        let banner = (!ch.banner.is_empty())
+            .then(|| {
+                assets.image(
+                    &ch.banner,
+                    px(inner.w * 1.08, scale),
+                    px(inner.h * 1.08, scale),
+                    neontv_assets::raster::Fit::Cover,
+                )
+            })
+            .flatten();
+        match (window, banner) {
+            (Some((id, w)), _) => {
+                let g = w.geometry().size;
+                let f = (inner.w / f64::from(g.w.max(1))).min(inner.h / f64::from(g.h.max(1)));
+                let (ww, wh) = (f64::from(g.w) * f, f64::from(g.h) * f);
+                let rect = Rect::new(inner.x + (inner.w - ww) / 2.0, inner.y + (inner.h - wh) / 2.0, ww, wh);
+                let p = Placed { id, rect, scale: f, alpha: 1.0, live: false, clip: Some(inner) };
+                sc.window(&w, &p);
+            }
+            (None, Some(b)) => {
+                // A slow pan across a slightly larger banner.
+                let (bw, bh) = (f64::from(b.width()), f64::from(b.height()));
+                let (vw, vh) = (bw / 1.08, bh / 1.08);
+                let u = 0.5 + 0.5 * (t * 0.35).sin();
+                let src = Rect::new((bw - vw) * u, (bh - vh) * (1.0 - u), vw, vh);
+                sc.image_kind(&format!("{k}/banner"), &b, Some(src), inner, 1.0, Kind::Unspecified);
+            }
+            (None, None) => {
+                let icon = if ch.icon.is_empty() { kind_icon(ch.kind) } else { ch.icon.as_str() };
+                let size = px(inner.h * 0.55, scale);
+                if let Some(ic) = assets.icon(icon, size, None).or_else(|| assets.icon(kind_icon(ch.kind), size, None))
+                {
+                    let (w, h) = sc.natural(&ic);
+                    let breathe = 1.0 + 0.035 * (t * 1.3).sin();
+                    let bob = (t * 1.7).sin() * inner.h * 0.025;
+                    let c = centered(inner, w * breathe, h * breathe);
+                    sc.image(&format!("{k}/icon"), &ic, c.offset(0.0, bob), 1.0);
+                }
+            }
+        }
+        // A light sweeping across the card every few seconds.
+        let period = 3.6;
+        let u = (t % period) / period;
+        // Soft edges: a brighter core between two fainter bands.
+        let band = inner.w * 0.08;
+        let x = inner.x - 3.0 * band + (inner.w + 6.0 * band) * u;
+        for (i, (dx, a)) in [(0.0, 0.025), (band, 0.045), (2.0 * band, 0.025)].iter().enumerate() {
+            let x0 = (x + dx).max(inner.x);
+            let x1 = (x + dx + band).min(inner.right());
+            if x1 - x0 > 0.5 {
+                let sweep = Rect::new(x0, inner.y, x1 - x0, inner.h);
+                sc.rect(format!("{k}/sheen{i}"), sweep, with_alpha(pal.text.to_f32(), a * pv.progress));
+            }
+        }
+        if let Some(f) = &frame_hover {
+            sc.nine(&format!("{k}/frame"), f, r, 1.0, true);
+        }
+        // The title, over the bottom of the card.
+        if !ch.title.is_empty() {
+            let mut big = cfg.fonts.title.clone();
+            big.size *= 1.15;
+            if let Some(tr) = assets.text(&ch.title, &big, "title", scale, pal.text, Some(inner.w * 0.9)) {
+                let (w, h) = sc.natural(&tr);
+                let x = r.center().x - w / 2.0;
+                let y = inner.bottom() - h - 14.0;
+                sc.rect(
+                    format!("{k}/title-bg"),
+                    Rect::new(inner.x, y - 10.0, inner.w, h + 20.0),
+                    with_alpha(pal.background.to_f32(), 0.55),
+                );
+                sc.image_at(&format!("{k}/title"), &tr, x, y, pv.progress);
+            }
+        }
+        // Menu and Start.
+        for b in &pv.buttons {
+            let (label, primary) = match b.target {
+                neontv_grid::Target::PreviewStart => ("Start", true),
+                _ => ("Menu", false),
+            };
+            let bk = format!("{k}/{label}");
+            let h = b.highlight.clamp(0.0, 1.0);
+            let radius = b.rect.h / 2.0;
+            let fill = if primary { pal.accent } else { pal.button };
+            // Menu gets a rounded border: the frame colour behind a slightly
+            // smaller fill.
+            let face = if primary {
+                b.rect
+            } else {
+                if let Some(p) = panel_nine(assets, radius, scale, if h > 0.5 { pal.accent } else { pal.tile_frame }) {
+                    sc.nine(&format!("{bk}/edge"), &p, b.rect, 1.0, true);
+                }
+                b.rect.inset(2.0, 2.0, 2.0, 2.0)
+            };
+            if let Some(p) = panel_nine(assets, (radius - 2.0).max(1.0), scale, fill) {
+                sc.nine(&format!("{bk}/bg"), &p, face, if primary { 0.8 + 0.2 * h } else { 1.0 }, true);
+            }
+            if h > 0.01
+                && let Some(g) = &glow
+            {
+                sc.nine(&format!("{bk}/glow"), g, b.rect, h, false);
+            }
+            let color = if primary { pal.background } else { pal.text };
+            if let Some(tr) = assets.text(label, &cfg.fonts.title, "title", scale, color, None) {
+                let (w, th) = sc.natural(&tr);
+                sc.image_at(
+                    &format!("{bk}/label"),
+                    &tr,
+                    b.rect.center().x - w / 2.0,
+                    b.rect.center().y - th / 2.0,
+                    1.0,
+                );
+            }
         }
     }
 

@@ -302,6 +302,7 @@ exec = ["neontv-store"]
 app_id = "org.neontv.Store"
 icon = "neontv-store"
 banner = ""
+jingle = ""
 preview = "banner"
 page = 0
 slot = 0
@@ -315,6 +316,7 @@ exec = ["neontv-files"]
 app_id = "org.neontv.Files"
 icon = "neontv-files"
 banner = ""
+jingle = ""
 preview = "banner"
 page = 0
 slot = 1
@@ -328,6 +330,7 @@ exec = ["neontv-settings"]
 app_id = "org.neontv.Settings"
 icon = "neontv-settings"
 banner = ""
+jingle = ""
 preview = "banner"
 page = 0
 slot = 2
@@ -341,6 +344,7 @@ exec = ["foot"]
 app_id = "foot"
 icon = "neontv-terminal"
 banner = ""
+jingle = ""
 preview = "live"
 page = 0
 slot = 3
@@ -354,6 +358,7 @@ exec = []
 app_id = ""
 icon = "neontv-monitor"
 banner = ""
+jingle = ""
 preview = "monitor"
 page = 0
 slot = 4
@@ -367,6 +372,7 @@ exec = []
 app_id = ""
 icon = "neontv-visualizer"
 banner = ""
+jingle = ""
 preview = "visualizer"
 page = 0
 slot = 5
@@ -381,6 +387,12 @@ back_button = true
 letterbox = false
 # Return to the grid when the last window of a focused channel closes.
 return_to_grid_on_close = true
+# Opening a channel from its tile shows its preview card first (banner, jingle, Start and Menu);
+# `channel.open` always opens directly.
+preview_card = true
+# Hold the pointer button on a tile this long (ms) to pick it up and drag it to another slot; 0
+# disables.
+drag_hold_ms = 450
 
 # Placement of the back button.
 [focus.back_button_placement]
@@ -883,6 +895,8 @@ volume = 0.7
 pack = "theme"
 # Random pitch variation applied to repeated cues (0–0.5).
 pitch_variation = 0.04
+# Play channel jingles on preview cards.
+jingles = true
 # Per-cue file overrides: cue name (`tile_hover`, `tile_select`, `back`, `page_flip`, `error`,
 # `startup`, `install_done`, …) → audio file.
 

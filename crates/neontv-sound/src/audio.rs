@@ -59,6 +59,27 @@ impl Output {
         Ok(())
     }
 
+    /// A one-shot player for a file (so it can be stopped), and its length.
+    pub fn one_shot(&self, path: &Path, volume: f32) -> Result<(Option<Player>, f64), String> {
+        let decoder = decode(path)?;
+        let secs = decoder.total_duration().map_or(3.0, |d| d.as_secs_f64());
+        let Some(sink) = &self.sink else { return Ok((None, secs)) };
+        let player = Player::connect_new(sink.mixer());
+        player.set_volume(volume);
+        player.append(decoder);
+        Ok((Some(player), secs))
+    }
+
+    /// A one-shot player for generated mono samples.
+    pub fn samples(&self, samples: Vec<f32>, rate: u32, volume: f32) -> Option<Player> {
+        let sink = self.sink.as_ref()?;
+        let rate = std::num::NonZero::new(rate)?;
+        let player = Player::connect_new(sink.mixer());
+        player.set_volume(volume);
+        player.append(rodio::buffer::SamplesBuffer::new(std::num::NonZero::new(1u16).expect("one"), rate, samples));
+        Some(player)
+    }
+
     /// A looping music player for `path`, started silent (fade it in).
     pub fn music(&self, path: &Path) -> Result<Option<Player>, String> {
         let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;

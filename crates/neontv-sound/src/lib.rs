@@ -18,6 +18,7 @@
 //! `sound.state`, just not heard.
 
 pub mod audio;
+pub mod jingle;
 pub mod spectrum;
 
 use audio::Output;
@@ -41,6 +42,10 @@ pub const TOPICS: &[&str] = &[
     "grid.page",
     "channel.opened",
     "channel.closed",
+    "channel.preview",
+    "channel.grabbed",
+    "channel.moved",
+    "channel.dropped",
     "mode.changed",
     "pkg.job.finished",
 ];
@@ -62,6 +67,8 @@ pub fn cue_for(topic: &str, data: &Value) -> Option<&'static str> {
         "grid.hover" => Some("tile_hover"),
         "grid.page" => Some("page_flip"),
         "channel.opened" => Some("tile_select"),
+        "channel.grabbed" => Some("tile_grab"),
+        "channel.moved" | "channel.dropped" => Some("tile_drop"),
         "channel.closed" => Some("back"),
         "mode.changed" => Some("mode_switch"),
         "pkg.job.finished" => {
@@ -149,6 +156,8 @@ pub struct Service {
     /// Scene of the open channel (`None` on the grid).
     channel_scene: Option<String>,
     ducked: bool,
+    /// The jingle playing (its player, when it ends, and for which channel).
+    jingle: Option<(Option<rodio::Player>, Instant, String)>,
     music: Music,
     vis_until: Option<Instant>,
     capture: Option<spectrum::Capture>,
@@ -206,6 +215,7 @@ impl Service {
             greeted: false,
             channel_scene: None,
             ducked: false,
+            jingle: None,
             music: Music::default(),
             vis_until: None,
             capture: None,
@@ -317,7 +327,14 @@ impl Service {
                 }
                 return;
             }
+            "channel.preview" => {
+                let channel = data["channel"].as_str().unwrap_or_default().to_owned();
+                let file = data["jingle"].as_str().unwrap_or_default().to_owned();
+                let _ = self.play_jingle(&channel, &file);
+                return;
+            }
             "channel.opened" => {
+                self.stop_jingle();
                 let kind = data["kind"].as_str().unwrap_or("app");
                 match scene_for_kind(kind) {
                     Some(scene) => {
@@ -328,6 +345,7 @@ impl Service {
                 }
             }
             "channel.closed" => {
+                self.stop_jingle();
                 self.channel_scene = None;
                 self.ducked = false;
             }
@@ -336,6 +354,50 @@ impl Service {
         if let Some(cue) = cue_for(topic, data) {
             let _ = self.play_cue(cue, None, None, true);
         }
+    }
+
+    /// Play a channel's jingle: its file (theme-relative or absolute), or
+    /// the tune generated from its id. The music dips underneath.
+    pub fn play_jingle(&mut self, channel: &str, file: &str) -> Value {
+        let Some(cfg) = self.cfg.clone() else { return json!({"played": false, "reason": "no configuration yet"}) };
+        if !cfg.audio.sfx.enabled || !cfg.audio.sfx.jingles {
+            return json!({"played": false, "reason": "jingles are off"});
+        }
+        self.stop_jingle();
+        let volume = cfg.audio.sfx.volume.clamp(0.0, 1.0) as f32;
+        let (player, secs, generated, notes) = if file.is_empty() {
+            let m = jingle::melody(channel);
+            let secs = m.seconds();
+            let notes = m.notes.len();
+            (self.out.samples(jingle::render(&m), jingle::RATE, volume), secs, true, notes)
+        } else {
+            let Some(path) = self.lib.pack_file(file) else {
+                tracing::warn!("jingle for {channel}: no file {file:?}");
+                return json!({"played": false, "reason": format!("no file {file:?}")});
+            };
+            match self.out.one_shot(&path, volume) {
+                Ok((p, secs)) => (p, secs, false, 0),
+                Err(e) => {
+                    tracing::warn!("jingle for {channel}: {e}");
+                    return json!({"played": false, "reason": e});
+                }
+            }
+        };
+        self.jingle = Some((player, Instant::now() + Duration::from_secs_f64(secs), channel.to_owned()));
+        self.played += 1;
+        self.last = json!({"jingle": channel, "generated": generated});
+        json!({"played": true, "channel": channel, "generated": generated, "seconds": secs, "notes": notes, "audible": self.out.is_audible()})
+    }
+
+    fn stop_jingle(&mut self) {
+        if let Some((Some(p), _, _)) = self.jingle.take() {
+            p.stop();
+        }
+    }
+
+    /// The jingle is still playing.
+    fn jingle_playing(&self) -> bool {
+        self.jingle.as_ref().is_some_and(|(_, until, _)| Instant::now() < *until)
     }
 
     fn random(&mut self) -> f64 {
@@ -406,6 +468,7 @@ impl Service {
         let fade = Duration::from_millis(u64::from(bgm.fade_ms.max(1)));
         let now = Instant::now();
         let want = if bgm.enabled { self.lib.track(&self.scene()) } else { None };
+        let under_jingle = self.jingle_playing();
         let m = &mut self.music;
         if want != m.track {
             if let Some(p) = m.player.take() {
@@ -427,7 +490,11 @@ impl Service {
                 }
             }
         }
-        let target = if self.ducked || !bgm.enabled { 0.0 } else { bgm.volume.clamp(0.0, 1.0) as f32 };
+        let mut target = if self.ducked || !bgm.enabled { 0.0 } else { bgm.volume.clamp(0.0, 1.0) as f32 };
+        // Under a jingle the music dips.
+        if under_jingle {
+            target *= 0.2;
+        }
         if (target - m.target).abs() > f32::EPSILON {
             m.from = m.volume;
             m.target = target;
@@ -507,6 +574,7 @@ impl Service {
                 "played": self.played,
                 "last": self.last,
             },
+            "jingle": self.jingle.as_ref().filter(|_| self.jingle_playing()).map(|(_, _, ch)| ch.clone()),
             "music": {
                 "enabled": cfg.is_some_and(|c| c.audio.bgm.enabled),
                 "scene": self.scene(),
@@ -562,6 +630,19 @@ impl Service {
                     }
                     _ => Err(RpcError::invalid_params("give exactly one of `cue` or `file`")),
                 }
+            }
+            "sound.jingle" => {
+                #[derive(Deserialize, Default)]
+                #[serde(default)]
+                struct P {
+                    channel: String,
+                    file: String,
+                }
+                let P { channel, file } = p(params)?;
+                if channel.is_empty() && file.is_empty() {
+                    return Err(RpcError::invalid_params("give `channel` (its generated tune) or `file`"));
+                }
+                Ok(self.play_jingle(&channel, &file))
             }
             "sound.visualizer" => {
                 #[derive(Deserialize)]

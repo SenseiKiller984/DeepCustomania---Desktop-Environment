@@ -18,6 +18,9 @@ pub enum Target {
     PageNext,
     /// The focus-mode back button.
     Back,
+    /// The preview card's buttons.
+    PreviewStart,
+    PreviewMenu,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -52,6 +55,17 @@ pub fn hit_grid(l: &Layout, p: Point, page: u32, pages: u32) -> Option<Target> {
         }
     }
     l.slot_at(p).map(|slot| Target::Tile { page, slot })
+}
+
+/// What is under the pointer on a preview card.
+pub fn hit_preview(l: &Layout, p: Point) -> Option<Target> {
+    if l.preview_start.contains(p) {
+        Some(Target::PreviewStart)
+    } else if l.preview_menu.contains(p) {
+        Some(Target::PreviewMenu)
+    } else {
+        None
+    }
 }
 
 /// What is under the pointer in focus mode (only the back button is ours).
@@ -101,6 +115,11 @@ pub fn step(l: &Layout, from: Option<Target>, dir: Dir, page: u32, pages: u32, w
             _ => from,
         },
         Target::PagePrev | Target::PageNext | Target::Back => Target::Tile { page, slot: 0 },
+        Target::PreviewStart | Target::PreviewMenu => match dir {
+            Dir::Left => Target::PreviewMenu,
+            Dir::Right => Target::PreviewStart,
+            _ => from,
+        },
     }
 }
 

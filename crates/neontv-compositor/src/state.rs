@@ -143,6 +143,9 @@ pub struct Neon {
     pub displays: crate::displays::Displays,
     pub tablet_manager: smithay::wayland::tablet_manager::TabletManagerState,
     pub tablets: crate::tablets::Virtual,
+    /// A pointer press on the shell, waiting for its release or a hold.
+    pub press: Option<crate::input::Press>,
+    pub press_id: u64,
     pub ipc: Ipc,
     pub xwayland_display: Option<u32>,
     /// Something changed; the backend should render.
@@ -262,6 +265,8 @@ impl Neon {
             displays,
             tablet_manager,
             tablets: crate::tablets::Virtual::default(),
+            press: None,
+            press_id: 0,
             ipc,
             xwayland_display: None,
             dirty: true,
@@ -873,11 +878,37 @@ impl Neon {
         Ok(())
     }
 
+    /// Show a channel's preview card (or open it straight away when it
+    /// lives on an extended screen).
+    pub fn preview_channel(&mut self, id: &str) -> Result<(), String> {
+        let ch = self.grid.channels.get(id).ok_or_else(|| format!("no channel {id:?}"))?.clone();
+        if self.screen_of_channel(id).is_some() {
+            return self.open_channel(id);
+        }
+        let now = self.now();
+        self.grid.preview(id, now);
+        self.ipc.emit(
+            "channel.preview",
+            serde_json::json!({"channel": id, "kind": ch.kind, "title": ch.title, "jingle": self.jingle_of(id)}),
+        );
+        self.update_focus();
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// The jingle configured for a channel (empty: generated).
+    pub fn jingle_of(&self, id: &str) -> String {
+        self.cfg.channels.pinned.iter().find(|c| c.id == id).map(|c| c.jingle.clone()).unwrap_or_default()
+    }
+
     pub fn close_channel(&mut self) {
         let now = self.now();
         if let Some(c) = self.grid.focused_channel().map(str::to_owned) {
             self.grid.close(now);
             self.ipc.emit("channel.closed", serde_json::json!({"channel": c}));
+        } else if let Some(c) = self.grid.previewed_channel().map(str::to_owned) {
+            self.grid.close(now);
+            self.ipc.emit("channel.closed", serde_json::json!({"channel": c, "preview": true}));
         }
         self.update_focus();
         self.dirty = true;

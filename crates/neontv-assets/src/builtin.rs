@@ -161,6 +161,8 @@ pub const FILES: &[(&str, &[u8])] = &[
         "themes/neon-default/sounds/tile_hover.wav",
         include_bytes!("../builtin/themes/neon-default/sounds/tile_hover.wav"),
     ),
+    ("themes/neon-default/sounds/tile_grab.wav", include_bytes!("../builtin/themes/neon-default/sounds/tile_grab.wav")),
+    ("themes/neon-default/sounds/tile_drop.wav", include_bytes!("../builtin/themes/neon-default/sounds/tile_drop.wav")),
     (
         "themes/neon-default/sounds/tile_select.wav",
         include_bytes!("../builtin/themes/neon-default/sounds/tile_select.wav"),

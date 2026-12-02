@@ -100,6 +100,25 @@ fn sound_service_end_to_end() {
     let cues = c.call("sound.cues", Value::Null).unwrap();
     assert!(cues["cues"]["install_done"].is_string());
 
+    // Jingles: a preview card plays the channel's generated tune; its own
+    // file when it has one; opening the channel stops it.
+    let j = c.call("sound.jingle", json!({"channel": "store"})).unwrap();
+    assert_eq!((j["played"].as_bool(), j["generated"].as_bool()), (Some(true), Some(true)));
+    assert!(j["notes"].as_u64().unwrap() >= 5);
+    c.call("events.emit", json!({"topic": "channel.preview", "data": {"channel": "files", "jingle": ""}})).unwrap();
+    wait_until("jingle", || (c.call("sound.state", Value::Null).ok()?["jingle"] == "files").then_some(()));
+    c.call("events.emit", json!({"topic": "channel.opened", "data": {"channel": "files", "kind": "files"}})).unwrap();
+    wait_until("jingle stopped", || c.call("sound.state", Value::Null).ok()?["jingle"].is_null().then_some(()));
+    let own = c.call("sound.jingle", json!({"file": "sounds/install_done.wav"})).unwrap();
+    assert_eq!((own["played"].as_bool(), own["generated"].as_bool()), (Some(true), Some(false)));
+    assert_eq!(c.call("sound.jingle", json!({"file": "no/such.ogg"})).unwrap()["played"], false);
+    assert!(c.call("sound.jingle", json!({})).is_err());
+    // Moving tiles has its cues.
+    c.call("events.emit", json!({"topic": "channel.grabbed", "data": {"channel": "store"}})).unwrap();
+    wait_until("tile_grab", || last_cue(&mut c).filter(|q| q == "tile_grab"));
+    c.call("events.emit", json!({"topic": "channel.moved", "data": {"channel": "store"}})).unwrap();
+    wait_until("tile_drop", || last_cue(&mut c).filter(|q| q == "tile_drop"));
+
     // Configuration applies live: effects off.
     c.call("config.set", json!({"path": "audio.sfx.enabled", "value": false})).unwrap();
     wait_until("sfx disabled", || {

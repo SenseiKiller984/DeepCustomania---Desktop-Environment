@@ -35,6 +35,10 @@ pub struct Layout {
     /// Floating overlay area (centred in `focus_rect`).
     pub overlay_rect: Rect,
     pub back_button: Option<Rect>,
+    /// The preview card, and its Menu and Start buttons below it.
+    pub preview_rect: Rect,
+    pub preview_menu: Rect,
+    pub preview_start: Rect,
 }
 
 /// Rectangle of size `w×h` placed in `area` by an anchor and offset.
@@ -118,7 +122,21 @@ impl Layout {
             .back_button
             .then(|| place(focus_rect, &cfg.focus.back_button_placement, BACK_BUTTON, BACK_BUTTON));
 
+        // The preview card: a large tile-shaped card, buttons underneath.
+        let card_w = (safe.w * 0.62).min((safe.h * 0.62) * ratio);
+        let card_h = card_w / ratio;
+        let button_h = (safe.h * 0.085).clamp(40.0, 84.0);
+        let total_h = card_h + button_h * 1.6;
+        let card_y = safe.y + (safe.h - total_h) / 2.0;
+        let preview_rect = Rect::new(safe.x + (safe.w - card_w) / 2.0, card_y, card_w, card_h);
+        let button_w = card_w * 0.34;
+        let button_y = preview_rect.bottom() + button_h * 0.6;
+        let preview_menu = Rect::new(preview_rect.x + card_w * 0.08, button_y, button_w, button_h);
+        let preview_start = Rect::new(preview_rect.right() - card_w * 0.08 - button_w, button_y, button_w, button_h);
         Self {
+            preview_rect,
+            preview_menu,
+            preview_start,
             output,
             safe,
             block,
