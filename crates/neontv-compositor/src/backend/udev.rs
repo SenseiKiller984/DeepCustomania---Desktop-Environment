@@ -420,7 +420,7 @@ fn render(neon: &mut Neon) {
             continue;
         }
         let output = data.surfaces[i].output.clone();
-        let (elements, clear) = render::scene_for(neon, &mut data.renderer, &output, true);
+        let (elements, clear) = crate::shader::shell(neon, &mut data.renderer, &output, true);
         let s = &mut data.surfaces[i];
         match s.compositor.render_frame(&mut data.renderer, &elements, clear, FrameFlags::DEFAULT) {
             Ok(result) => {

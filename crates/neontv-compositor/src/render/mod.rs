@@ -193,6 +193,32 @@ pub struct Visual {
     pub animated: bool,
     /// When the last animated frame was drawn (ms since start).
     pub last_anim_ms: f64,
+    /// A shader draws the background (set by the GLES backends before
+    /// each scene), so the image is left out.
+    pub shader_bg: bool,
+    /// Where the last scene wanted its background (none when covered).
+    pub bg_rect: Option<Rect>,
+}
+
+/// Renderers the shell is drawn with, and what their scenes are made of
+/// (GLES adds shader backgrounds).
+pub trait ShellRenderer: Renderer + Sized {
+    type Element: smithay::backend::renderer::element::RenderElement<Self>;
+    fn shell(neon: &mut Neon, renderer: &mut Self, output: &Output, cursor: bool) -> (Vec<Self::Element>, Color32F);
+}
+
+impl ShellRenderer for smithay::backend::renderer::pixman::PixmanRenderer {
+    type Element = OnScreen<Self>;
+    fn shell(neon: &mut Neon, renderer: &mut Self, output: &Output, cursor: bool) -> (Vec<Self::Element>, Color32F) {
+        scene_for(neon, renderer, output, cursor)
+    }
+}
+
+impl ShellRenderer for smithay::backend::renderer::gles::GlesRenderer {
+    type Element = crate::shader::GlesShell;
+    fn shell(neon: &mut Neon, renderer: &mut Self, output: &Output, cursor: bool) -> (Vec<Self::Element>, Color32F) {
+        crate::shader::shell(neon, renderer, output, cursor)
+    }
 }
 
 /// Animated backgrounds redraw at this rate at most.
@@ -575,6 +601,7 @@ where
     };
     let layout = neon.grid.layout.clone();
     let output = neon.output.clone();
+    let shader_bg = neon.visual.shader_bg;
     // A spectrum counts while the sound service keeps it coming.
     let spectrum = neon.spectrum.as_ref().filter(|(_, at)| now - at < 1500.0).map(|(b, _)| b.clone());
     let assets = &mut neon.assets;
@@ -612,13 +639,19 @@ where
     let mut animated = false;
 
     // ── background ──
+    let mut bg_rect = None;
     if !bare && !focus_opaque {
+        bg_rect = Some(out);
         let (pw, ph) = ((out.w * scale).round() as u32, (out.h * scale).round() as u32);
         let t = now / 1000.0;
-        let sprite = assets.sprite(pw, ph, t);
-        animated |= sprite.is_some();
-        if let Some(r) = sprite.or_else(|| assets.background(pw, ph)) {
-            sc.image("bg", &r, out, 1.0);
+        if shader_bg {
+            animated |= assets.background_motion().0;
+        } else {
+            let sprite = assets.sprite(pw, ph, t);
+            animated |= sprite.is_some();
+            if let Some(r) = sprite.or_else(|| assets.background(pw, ph)) {
+                sc.image("bg", &r, out, 1.0);
+            }
         }
         if let Some(p) = assets.particles()
             && ga > 0.001
@@ -1174,6 +1207,7 @@ where
     neon.painter.end();
     neon.visual.clock = clock_drawn;
     neon.visual.animated = animated;
+    neon.visual.bg_rect = bg_rect;
     if animated {
         neon.visual.last_anim_ms = now;
     }

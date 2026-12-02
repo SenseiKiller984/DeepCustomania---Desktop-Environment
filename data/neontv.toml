@@ -144,9 +144,10 @@ inner_shadow = true
 kind = "theme"
 # Colour used when `kind = "color"` (and behind transparent images).
 color = "#07060d"
-# Image path for `kind = "image"`.
+# Image path for `kind = "image"`, and the fallback for `kind = "shader"`.
 image = ""
-# Fragment shader path for `kind = "shader"`.
+# GLSL ES fragment shader for `kind = "shader"` (GLES only; `image` shows elsewhere). Relative
+# paths are looked up in the active theme pack, e.g. `backgrounds/aurora.frag`.
 shader = ""
 # How images are fitted to the output. One of: cover, contain, stretch, center, tile.
 fit = "cover"

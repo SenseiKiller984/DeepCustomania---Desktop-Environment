@@ -554,6 +554,8 @@ impl Neon {
                 "windows": self.windows.len(),
                 "channels": self.grid.channels.iter().count(),
                 "ipc": self.ipc.connected(),
+                "locked": self.locked(),
+                "shader": self.shader.to_json(self.assets.shader_path()),
             })),
             "compositor.pointer" | "compositor.click" => {
                 #[derive(Deserialize, Default)]

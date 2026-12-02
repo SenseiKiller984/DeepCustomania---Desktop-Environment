@@ -139,6 +139,10 @@ pub const FILES: &[(&str, &[u8])] = &[
         "icons/neon-default/symbolic/neontv/neontv-check-symbolic.svg",
         include_bytes!("../builtin/icons/neon-default/symbolic/neontv/neontv-check-symbolic.svg"),
     ),
+    (
+        "themes/neon-default/backgrounds/aurora.frag",
+        include_bytes!("../builtin/themes/neon-default/backgrounds/aurora.frag"),
+    ),
     ("themes/neon-default/backgrounds/grid.svg", include_bytes!("../builtin/themes/neon-default/backgrounds/grid.svg")),
     ("themes/neon-default/cursor/pointer.svg", include_bytes!("../builtin/themes/neon-default/cursor/pointer.svg")),
     ("themes/neon-default/sounds/back.wav", include_bytes!("../builtin/themes/neon-default/sounds/back.wav")),

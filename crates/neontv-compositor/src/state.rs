@@ -115,6 +115,7 @@ pub struct Neon {
     pub textures: crate::render::Textures,
     /// What the last frame showed (clock text, background animation).
     pub visual: crate::render::Visual,
+    pub shader: crate::shader::ShaderBg,
     /// The Bare Bones console (bus traffic and command prompt).
     pub console: crate::console::Console,
     /// System telemetry for the Monitor channel and Advanced/Expert modes.
@@ -233,6 +234,7 @@ impl Neon {
             assets,
             textures: crate::render::Textures::default(),
             visual: crate::render::Visual::default(),
+            shader: crate::shader::ShaderBg::default(),
             console: crate::console::Console::default(),
             telemetry,
             hover_announced: None,

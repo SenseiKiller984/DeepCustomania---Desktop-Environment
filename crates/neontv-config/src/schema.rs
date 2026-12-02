@@ -371,9 +371,9 @@ section! {
         /// Colour used when `kind = "color"` (and behind transparent images).
         #[default(Color::rgb(0x07, 0x06, 0x0d))]
         pub color: Color,
-        /// Image path for `kind = "image"`.
+        /// Image path for `kind = "image"`, and the fallback for `kind = "shader"`.
         pub image: String,
-        /// Fragment shader path for `kind = "shader"`.
+        /// GLSL ES fragment shader for `kind = "shader"` (GLES only; `image` shows elsewhere). Relative paths are looked up in the active theme pack, e.g. `backgrounds/aurora.frag`.
         pub shader: String,
         /// How images are fitted to the output.
         pub fit: Fit,

@@ -6,13 +6,13 @@
 //! and read it back. `copy` requests mark the scene dirty so the next frame
 //! comes right away; `copy_with_damage` waits for something to change.
 
-use crate::render;
+use crate::render::ShellRenderer;
 use crate::state::Neon;
 use neontv_ipc::proto::{Id, RpcError, code};
 use serde_json::json;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::damage::OutputDamageTracker;
-use smithay::backend::renderer::{ExportMem, ImportAll, ImportMem, Offscreen, Renderer};
+use smithay::backend::renderer::{ExportMem, Offscreen};
 use smithay::output::Output;
 use smithay::reexports::wayland_protocols_wlr::screencopy::v1::server::{
     zwlr_screencopy_frame_v1::{self, ZwlrScreencopyFrameV1},
@@ -234,8 +234,7 @@ fn shoot<R, T>(
     transform: Transform,
 ) -> Result<Shot, String>
 where
-    R: Renderer + ImportAll + ImportMem + Offscreen<T> + ExportMem,
-    R::TextureId: Clone + Send + 'static,
+    R: ShellRenderer + Offscreen<T> + ExportMem,
 {
     let size = transform.invert().transform_size(output_size(output));
     if size.w <= 0 || size.h <= 0 {
@@ -245,7 +244,7 @@ where
     let mut target: T = renderer
         .create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())
         .map_err(|e| format!("cannot allocate an offscreen buffer: {e:?}"))?;
-    let (elements, clear) = render::scene_for(neon, renderer, output, cursor);
+    let (elements, clear) = R::shell(neon, renderer, output, cursor);
     let mut damage = OutputDamageTracker::new(size, scale, transform);
     let mapping = {
         let mut fb = renderer.bind(&mut target).map_err(|e| format!("cannot bind the offscreen buffer: {e:?}"))?;
@@ -284,8 +283,7 @@ fn get<'s, R, T>(
     transform: Transform,
 ) -> Result<&'s Shot, String>
 where
-    R: Renderer + ImportAll + ImportMem + Offscreen<T> + ExportMem,
-    R::TextureId: Clone + Send + 'static,
+    R: ShellRenderer + Offscreen<T> + ExportMem,
 {
     let slot = &mut shots[usize::from(cursor) + 2 * usize::from(transform == Transform::Normal)];
     slot.get_or_insert_with(|| shoot::<R, T>(neon, renderer, output, cursor, transform)).as_ref().map_err(Clone::clone)
@@ -296,8 +294,7 @@ where
 /// output's own; the nested backend's window flip is left out).
 pub fn service<R, T>(neon: &mut Neon, renderer: &mut R, output: &Output, transform: Transform)
 where
-    R: Renderer + ImportAll + ImportMem + Offscreen<T> + ExportMem,
-    R::TextureId: Clone + Send + 'static,
+    R: ShellRenderer + Offscreen<T> + ExportMem,
 {
     if !neon.screencopy.pending() {
         return;

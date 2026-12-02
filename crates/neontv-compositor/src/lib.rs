@@ -13,6 +13,7 @@ pub mod outputs;
 pub mod protocols;
 pub mod render;
 pub mod screencopy;
+pub mod shader;
 pub mod state;
 pub mod telemetry;
 

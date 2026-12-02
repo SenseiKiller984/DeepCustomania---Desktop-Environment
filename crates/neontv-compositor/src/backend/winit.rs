@@ -78,7 +78,8 @@ fn redraw(neon: &mut Neon) {
     let age = data.backend.buffer_age().unwrap_or(0);
     let damage = match data.backend.bind() {
         Ok((renderer, mut target)) => {
-            let (elements, clear) = render::scene(neon, renderer, 1.0, false);
+            let output = data.output.clone();
+            let (elements, clear) = crate::shader::shell(neon, renderer, &output, false);
             match data.damage.render_output(renderer, &mut target, age, &elements, clear) {
                 Ok(r) => r.damage.cloned(),
                 Err(e) => {

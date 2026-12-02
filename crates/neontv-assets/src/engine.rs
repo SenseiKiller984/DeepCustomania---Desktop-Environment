@@ -444,10 +444,11 @@ impl AssetEngine {
     pub fn background(&mut self, w: u32, h: u32) -> Option<Raster> {
         let bg = self.look.background.clone();
         let (path, fit) = match bg.kind {
-            BackgroundKind::Theme if self.theme.manifest.background.kind == "image" => {
+            // A shader pack's image is what shows where shaders can't run.
+            BackgroundKind::Theme if ["image", "shader"].contains(&self.theme.manifest.background.kind.as_str()) => {
                 (self.theme.file(&self.theme.manifest.background.image)?, Fit::Cover)
             }
-            BackgroundKind::Image => {
+            BackgroundKind::Image | BackgroundKind::Shader if !bg.image.trim().is_empty() => {
                 let fit = match bg.fit {
                     CfgFit::Contain | CfgFit::Center => Fit::Contain,
                     CfgFit::Stretch => Fit::Stretch,
@@ -459,6 +460,28 @@ impl AssetEngine {
         };
         let key = hash_of(("background", self.generation, w, h, &path, fit));
         self.cached(key, |_| raster::load(&path, w, h, fit).map_err(|e| tracing::warn!("background: {e}")).ok())
+    }
+
+    /// The GLSL fragment shader the background asks for: the configured
+    /// `theme.background.shader`, or the theme pack's.
+    pub fn shader_path(&self) -> Option<PathBuf> {
+        let bg = &self.look.background;
+        match bg.kind {
+            // Relative paths are looked up in the active theme pack first.
+            BackgroundKind::Shader if !bg.shader.trim().is_empty() => {
+                let p = neontv_config::xdg::expand(&bg.shader);
+                if p.is_relative() { self.theme.file(bg.shader.trim()).or(Some(p)) } else { Some(p) }
+            }
+            BackgroundKind::Theme if self.theme.manifest.background.kind == "shader" => {
+                self.theme.file(&self.theme.manifest.background.shader)
+            }
+            _ => None,
+        }
+    }
+
+    /// `theme.background.animate` and `.speed`.
+    pub fn background_motion(&self) -> (bool, f64) {
+        (self.look.background.animate, self.look.background.speed)
     }
 
     /// Frame `index` of a sprite-sheet background at output size.

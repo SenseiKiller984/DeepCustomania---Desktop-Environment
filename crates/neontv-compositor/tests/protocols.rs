@@ -321,6 +321,16 @@ fn capture_lock_and_idle() {
     pump(&mut q, &mut st, "resumed", |s| s.resumed > 0);
     note.destroy();
 
+    // ── shader backgrounds resolve against the theme pack; pixman shows
+    // the image instead.
+    c.call("config.set", json!({"path": "theme.background.shader", "value": "backgrounds/aurora.frag"})).unwrap();
+    c.call("config.set", json!({"path": "theme.background.kind", "value": "shader"})).unwrap();
+    let shader = wait_until("shader state", || {
+        let s = c.call("compositor.state", Value::Null).ok()?["shader"].clone();
+        s["path"].as_str().is_some_and(|p| p.ends_with("neon-default/backgrounds/aurora.frag")).then_some(s)
+    });
+    assert_eq!(shader["active"], false);
+
     q.roundtrip(&mut st).unwrap();
     drop(conn);
     drop(daemon);

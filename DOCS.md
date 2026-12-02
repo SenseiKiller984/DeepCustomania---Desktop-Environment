@@ -403,8 +403,8 @@ Theme pack selection and live overrides.
 | **`theme.background`** | table | | Grid background. |
 | `theme.background.kind` | enum | `"theme"` | Background source. Values: `color`, `image`, `theme` (The theme pack's background (image, sprite animation or shader)), `shader` (A GLSL fragment shader file). |
 | `theme.background.color` | color | `"#07060d"` | Colour used when `kind = "color"` (and behind transparent images). |
-| `theme.background.image` | string | `""` | Image path for `kind = "image"`. |
-| `theme.background.shader` | string | `""` | Fragment shader path for `kind = "shader"`. |
+| `theme.background.image` | string | `""` | Image path for `kind = "image"`, and the fallback for `kind = "shader"`. |
+| `theme.background.shader` | string | `""` | GLSL ES fragment shader for `kind = "shader"` (GLES only; `image` shows elsewhere). Relative paths are looked up in the active theme pack, e.g. `backgrounds/aurora.frag`. |
 | `theme.background.fit` | enum | `"cover"` | How images are fitted to the output. Values: `cover`, `contain`, `stretch`, `center`, `tile`. |
 | `theme.background.animate` | boolean | `true` | Animate theme backgrounds and shaders. |
 | `theme.background.speed` | float | `1.0` | Animation speed multiplier. At least 0. |
