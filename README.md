@@ -2,7 +2,7 @@
 
 **A channel-grid desktop environment for Linux.** Your apps, windows and system tools live on a 4×3 grid of animated 16:9 channel tiles with live previews. A built-in Homebrew Store installs from the Arch repos, the AUR, Flatpak or apt. Everything is configurable, and every change applies live without a restart.
 
-> All four planned phases are complete: the core daemon, live configuration, IPC, package engine and CLI; the Wayland compositor with the channel grid; the themed shell; the Homebrew Store, Options and Storage channels; and a full session you can log in to. See the [roadmap](DOCS.md#16-roadmap).
+> All five planned phases are complete: the core daemon, live configuration, IPC, package engine and CLI; the Wayland compositor with the channel grid; the themed shell; the Homebrew Store, Options and Storage channels; a full session you can log in to; and the living-room layer — side-by-side screens, an on-screen keyboard, IR-pointer remotes, a start-up health check, a message board, avatars, a mixer and power management. See the [roadmap](DOCS.md#16-roadmap).
 
 ## What works today
 
@@ -21,6 +21,14 @@
 * **Options** (`neontv-settings`): pages of items that edit every setting, live and saved — theme and icon packs with accent colours, modes, sounds, input, gamepad, hotkeys, displays and more.
 * **Storage** (`neontv-files`): a file manager with places, removable drives (udisks), grid and list views, background copy and move, rename, new folders, archive extraction and the freedesktop trash.
 * **Shader backgrounds**: GLSL fragment shaders behind the grid on GPU renderers, hot-reloaded, with the palette and pointer as inputs (the built-in pack ships one).
+* **NeonDisplays**: arrange screens side by side by dragging them in Options (or mirror them), with resolution, refresh rate, rotation, fractional scaling (wp-fractional-scale-v1) and a channel per extra screen; night light through wlr-gamma-control with a schedule.
+* **Capture and tablets**: ext-image-copy-capture (screens and single windows) and dmabuf screencopy for fast recorders, plus drawing tablets (tablet-v2).
+* **NeonKeys**: an on-screen keyboard for the sofa, used with any pointer, and the compositor's input method (text-input-v3) so it comes up by itself in text fields.
+* **NeonRemote**: IR-pointer remotes (paired over Bluetooth in Options; the kernel's hid-wiimote driver) point at the screen through a sensor bar, with roll correction, calibration, a gyro air-mouse fallback, gestures (tilt, shake, flick) and every button mappable.
+* **Moving tiles and preview cards**: hold a tile (or A+B on a remote) and drag it to a new slot; activating a tile first shows its NeonPreview card with Start and Menu and the channel's own jingle.
+* **NeonBoot**: the start-up logo and sound, then live checks that everything started (service, configuration, screens, controls, sound, start-up programs, storage, battery) with a verdict, a notice and "Press A to continue".
+* **NeonBoard and NeonAvatar**: a message board behind the bottom-right button — a calendar, memos, system notices and how long each channel was used each day — and profiles with avatars built part by part, a "Who's here?" picker and the active profile on the grid.
+* **NeonMixer and NeonPower**: outputs, microphones and per-app volume through PipeWire/PulseAudio, media keys for any MPRIS player with an on-screen display; the battery on the grid, power profiles, lid actions and low-battery handling.
 * **A real session**: `neontv-session` for display managers and TTYs, an administrator password prompt (polkit agent), screen lockers (ext-session-lock), idle dimming/blanking/suspend, screenshots and screen recording (wlr-screencopy), several screens (mirrored, per-screen mode/scale/rotation), and an Arch `PKGBUILD`.
 
 ## Quick start
@@ -74,10 +82,12 @@ crates/
   neontv-store     the Homebrew Store channel (Slint)
   neontv-settings  the Options channel (Slint)
   neontv-files     the Storage channel (Slint)
+  neontv-board     the NeonBoard channel (Slint)
   neontv-polkit    polkit authentication agent and password prompt
   neontv-session   session launcher (display managers, TTYs)
   neontvctl        CLI
 data/neontv.desktop  wayland-sessions entry
+data/70-neontv-remote.rules  udev rule: the user at the seat may read paired remotes
 packaging/arch/PKGBUILD
 data/neontv.toml   annotated default configuration (generated)
 DOCS.md            full reference: config keys, IPC methods and events, theme and icon pack formats
@@ -85,7 +95,7 @@ DOCS.md            full reference: config keys, IPC methods and events, theme an
 
 ## Documentation
 
-[DOCS.md](DOCS.md) covers the architecture, the compositor and shell, the configuration engine, every configuration key, the IPC protocol with every method and event, the package engine and Store, the sound service, `neontvctl`, the theme and icon pack formats (shaders included), the Options and Storage channels, and the session, polkit prompt and packaging.
+[DOCS.md](DOCS.md) covers the architecture, the compositor and shell, the configuration engine, every configuration key, the IPC protocol with every method and event, the package engine and Store, the sound service, `neontvctl`, the theme and icon pack formats (shaders included), the Options, Storage and NeonBoard channels, profiles, the mixer and power, and the session, polkit prompt and packaging.
 
 Building needs Rust 1.89 (1.95 for the Slint apps) and the system libraries listed in [DOCS.md §3](DOCS.md#3-building-and-running).
 

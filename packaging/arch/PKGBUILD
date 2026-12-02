@@ -37,10 +37,13 @@ optdepends=(
   'xdg-utils: opening files from Storage'
   'foot: the default terminal channel'
   'xwayland-satellite: X11 applications'
-  'libpulse: parec, which feeds the Audio Visualizer'
-  'pipewire-pulse: PulseAudio compatibility for PipeWire (visualizer capture)'
+  'libpulse: pactl and parec (NeonMixer and the Audio Visualizer)'
+  'pipewire-pulse: PulseAudio compatibility for PipeWire (NeonMixer, visualizer capture)'
   'inter-font: the default theme font'
   'libarchive: extracting 7z, rar and iso archives (bsdtar)'
+  'bluez: pairing NeonRemote remotes'
+  'swaylock: the lock action of the lid (power.lock_command)'
+  'power-profiles-daemon: power profiles in NeonPower'
 )
 provides=('neontv')
 conflicts=('neontv')

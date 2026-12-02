@@ -2,7 +2,7 @@
 
 NeonTV is a Linux desktop environment built around a **channel grid**: a 4×3 page of animated 16:9 tiles. Each tile is a channel: an application with a live window preview, a launcher, a system monitor, an audio visualiser, or one of the built-in channels (Homebrew Store, Options, Storage). Everything is configurable at runtime, and every change applies live with no restart and no re-login.
 
-> **Status.** All four phases are implemented: the core daemon (`neontvd`), the configuration engine, the IPC protocol, the package engine and `neontvctl`; the Wayland compositor with the channel grid, live previews, focus mode, hotkeys, screen locking, screen capture and several screens; the themed shell with theme and icon packs, GLSL shader backgrounds, telemetry, the Bare Bones console, the gamepad pointer and the sound service; the Homebrew Store, Options and Storage channels; and the session itself: the `neontv-session` launcher, a display-manager entry, a polkit password prompt and an Arch `PKGBUILD`. Every configuration key below is validated and editable live. See [Roadmap](#16-roadmap).
+> **Status.** All five phases are implemented: the core daemon (`neontvd`), the configuration engine, the IPC protocol, the package engine and `neontvctl`; the Wayland compositor with the channel grid, live previews, focus mode, hotkeys, screen locking, screen capture and several screens; the themed shell with theme and icon packs, GLSL shader backgrounds, telemetry, the Bare Bones console, the gamepad pointer and the sound service; the Homebrew Store, Options and Storage channels; the session itself: the `neontv-session` launcher, a display-manager entry, a polkit password prompt and an Arch `PKGBUILD`; and the living-room layer: extended screens with night light, ext-image-copy-capture and tablets, NeonKeys, NeonRemote, moving tiles and preview cards with jingles, NeonBoot, NeonBoard, NeonAvatar, NeonMixer and NeonPower. Every configuration key below is validated and editable live. See [Roadmap](#16-roadmap).
 
 > **Names and assets.** NeonTV takes inspiration from console channel menus but uses no third-party trademarks, art, sounds or fonts. UI labels are generic (`Options`, `Storage`, `Homebrew Store`). Theme packs are a NeonTV format; users can install any pack they make or obtain.
 
@@ -21,7 +21,7 @@ Contents:
 11. [Theme pack format](#11-theme-pack-format)
 12. [Icon pack format](#12-icon-pack-format)
 13. [Options channel](#13-options-channel)
-14. [Storage channel](#14-storage-channel)
+14. [Storage channel](#14-storage-channel), and [NeonBoard and NeonAvatar](#14b-neonboard-and-neonavatar)
 15. [Session, login and packaging](#15-session-login-and-packaging)
 16. [Roadmap](#16-roadmap)
 
@@ -87,6 +87,7 @@ Every component is a separate process that talks to the others only through `neo
 | `neontv-store` | lib + `neontv-store` | The Homebrew Store channel (Slint). |
 | `neontv-settings` | lib + `neontv-settings` | The Options channel (Slint): every setting, live ([13](#13-options-channel)). |
 | `neontv-files` | lib + `neontv-files` | The Storage channel (Slint): the file manager ([14](#14-storage-channel)). |
+| `neontv-board` | lib + `neontv-board` | NeonBoard (Slint): the message board ([14b](#14b-neonboard-and-neonavatar)). |
 | `neontv-polkit` | lib + `neontv-polkit` | The polkit authentication agent and its password prompt ([15.3](#153-administrator-prompts-polkit)). |
 | `neontv-session` | bin `neontv-session` | The session launcher ([15.1](#151-the-session-launcher)). |
 | `neontvctl` | bin | Command-line control. |
@@ -1806,7 +1807,7 @@ When a program needs an administrator (`pkexec`, the Store installing packages, 
 
 ### 15.4 Packaging
 
-`packaging/arch/PKGBUILD` builds `neontv-git` from the latest commit: `cargo build --release`, the unit tests in `check()`, then `make install` into the package with the licence. Optional dependencies add AUR helpers (paru, yay), Flatpak, `pacman-contrib`, polkit, udisks2, xdg-utils, foot, xwayland-satellite, PulseAudio/PipeWire capture for the visualiser, Inter and libarchive. Other distributions can use `make install PREFIX=/usr DESTDIR=…`.
+`packaging/arch/PKGBUILD` builds `neontv-git` from the latest commit: `cargo build --release`, the unit tests in `check()`, then `make install` into the package with the licence. Optional dependencies add AUR helpers (paru, yay), Flatpak, `pacman-contrib`, polkit, udisks2, xdg-utils, foot, xwayland-satellite, PulseAudio/PipeWire tools (`pactl`, `parec`) for NeonMixer and the visualiser, BlueZ for NeonRemote pairing, swaylock for the lock action, power-profiles-daemon, Inter and libarchive. `make install` also installs `70-neontv-remote.rules` into `lib/udev/rules.d` so the user at the seat can read paired remotes. Other distributions can use `make install PREFIX=/usr DESTDIR=…`.
 
 ## 16. Roadmap
 
@@ -1816,4 +1817,5 @@ When a program needs an administrator (`pkexec`, the Store installing packages, 
 | 2 | Wayland compositor (smithay; udev/DRM, winit and headless backends), channel grid with live previews, window routing, focus mode and overlays, hotkey engine, layer-shell, dmabuf, X11 apps through xwayland-satellite | **done** |
 | 3 | Asset engine (resvg, tiny-skia, cosmic-text) with theme and icon packs, pack install and live swapping; textured grid with labels, clock, frames, glows, icons, particles and the theme pointer; Bare Bones console; telemetry (System Monitor tile and dashboard, Advanced/Expert overlays); sound service with cues, music and the audio visualiser; gamepad pointer; session autostart; Homebrew Store channel (Slint) | **done** |
 | 4 | Options channel (pages 1/2/3), Storage channel (file manager), GLSL shader backgrounds, polkit agent with system prompts, session launcher, `PKGBUILD`, `wayland-sessions` entry, several screens (mirrored), session lock and idle handling, screencopy, popup grabs and more protocols | **done** |
-| Later | Extended (side-by-side) screen layouts, dmabuf screencopy and ext-image-copy-capture, an on-screen keyboard for gamepad-only use, tablets | ideas |
+| 5 | Extended (side-by-side) screens arranged graphically, per-screen modes and fractional scaling, night light (wlr-gamma-control); dmabuf screencopy and ext-image-copy-capture; tablets; NeonKeys (on-screen keyboard and input method); NeonRemote (IR-pointer remotes, Bluetooth pairing, calibration, gestures); moving tiles; NeonPreview cards with per-channel jingles; NeonBoot (start-up checks); NeonBoard (calendar, memos, notices, daily activity); NeonAvatar (avatar studio, profiles, picker); NeonMixer (PipeWire/PulseAudio routing, per-app volume, MPRIS media keys, on-screen display); NeonPower (battery, power profiles, lid actions) | **done** |
+| Later | A freedesktop notification server feeding NeonBoard, Nunchuk and Balance-Board-style extensions for remotes, per-profile settings, Bluetooth audio pairing in the mixer | ideas |
