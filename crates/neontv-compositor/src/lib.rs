@@ -13,6 +13,7 @@ pub mod ipc;
 pub mod keys;
 pub mod outputs;
 pub mod protocols;
+pub mod remote;
 pub mod render;
 pub mod screencopy;
 pub mod shader;
@@ -162,6 +163,7 @@ pub fn run(args: Args) -> anyhow::Result<()> {
     autostart::start(&handle)?;
     protocols::start(&handle)?;
     displays::start(&handle)?;
+    remote::start(&handle)?;
     neon.start_xwayland();
     for cmd in &args.exec {
         let argv: Vec<String> = cmd.split_whitespace().map(str::to_owned).collect();

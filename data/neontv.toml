@@ -1342,8 +1342,9 @@ cursor_blink = true
 
 # Layout of the Options channel pages.
 [settings_menu]
-# Items on each Options page. Item ids: `display`, `audio`, `theme`, `icons`, `sounds`, `input`,
-# `gamepad`, `hotkeys`, `cursor`, `store`, `files`, `telemetry`, `modes`, `system`.
+# Items on each Options page. Item ids: `display`, `remote`, `keys`, `audio`, `theme`, `icons`,
+# `sounds`, `input`, `gamepad`, `hotkeys`, `cursor`, `store`, `files`, `telemetry`, `modes`,
+# `system`.
 pages = [
     [
     "display",
@@ -1356,6 +1357,12 @@ pages = [
     "gamepad",
     "hotkeys",
     "cursor",
+],
+    [
+    "remote",
+    "keys",
+    "sounds",
+    "modes",
 ],
     [
     "store",
@@ -1456,6 +1463,62 @@ layout = "qwerty"
 height = 0.38
 # Shrink focused windows so the keyboard does not cover them.
 resize_windows = true
+
+# NeonRemote: IR-pointer remotes paired over Bluetooth (the kernel's hid-wiimote driver).
+[remote]
+# Use NeonRemotes connected through Bluetooth.
+enabled = true
+# What moves the pointer. One of: auto, ir, motion.
+pointer = "auto"
+# Where the sensor bar sits. One of: below, above.
+sensor_bar = "below"
+# Pointer sensitivity (how far the pointer travels for a turn of the remote).
+speed = 1.0
+# Pointer smoothing (0 = raw, 0.9 = very smooth).
+smoothing = 0.45
+# Gyro (air mouse) pointer speed.
+motion_speed = 1.0
+# Mirror the pointer's horizontal movement (if it moves the wrong way).
+invert_x = false
+# Mirror the pointer's vertical movement.
+invert_y = false
+# Accelerometer units per g (driver dependent).
+accel_g = 100.0
+
+# Pointer calibration.
+[remote.calibration]
+# Horizontal offset (fraction of the screen).
+x_offset = 0.0
+# Vertical offset (fraction of the screen).
+y_offset = 0.0
+# Horizontal gain.
+x_scale = 1.0
+# Vertical gain.
+y_scale = 1.0
+# Button → action: `a`, `b`, `one`, `two`, `plus`, `minus`, `home`, `up`, `down`, `left`,
+# `right` (gamepad action names; A held then B picks up a tile).
+
+[remote.buttons]
+a = "click"
+b = "back"
+down = "down"
+home = "home"
+left = "left"
+minus = "page_prev"
+one = "keyboard"
+plus = "page_next"
+right = "right"
+two = "secondary_click"
+up = "up"
+# Gesture → action (empty: off): `shake`, `tilt_left`, `tilt_right` (roll the remote past 50°
+# and hold), `flick_up`, `flick_down`.
+
+[remote.gestures]
+flick_down = ""
+flick_up = ""
+shake = ""
+tilt_left = "page_prev"
+tilt_right = "page_next"
 
 [modes.advanced]
 description = "Advanced: the channel grid with live CPU, GPU, memory and temperature graphs on every tile."

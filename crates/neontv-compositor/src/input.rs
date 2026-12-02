@@ -6,8 +6,8 @@ use crate::state::Neon;
 use neontv_config::schema::Binding;
 use neontv_grid::{Action, Dir, Side, Target, View};
 use smithay::backend::input::{
-    AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent, KeyState, KeyboardKeyEvent,
-    PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
+    AbsolutePositionEvent, Axis, AxisSource, ButtonState, Device, Event, InputBackend, InputEvent, KeyState,
+    KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
 };
 use smithay::input::keyboard::{FilterResult, Keycode};
 use smithay::input::pointer::{AxisFrame, ButtonEvent, MotionEvent};
@@ -35,6 +35,18 @@ impl Neon {
     pub fn process_input_event<I: InputBackend>(&mut self, event: InputEvent<I>) {
         match event {
             InputEvent::Keyboard { event } => {
+                // A remote's buttons are NeonRemote's, not key presses.
+                if self.cfg.remote.enabled {
+                    let dev = event.device();
+                    let (vendor, product) = dev.usb_id().unwrap_or_default();
+                    if crate::remote::part_of(&dev.name(), vendor as u16, product as u16)
+                        == Some(crate::remote::Part::Core)
+                    {
+                        let code = event.key_code().raw().saturating_sub(8) as u16;
+                        self.remote_key_from_seat(dev.syspath(), &dev.name(), code, event.state() == KeyState::Pressed);
+                        return;
+                    }
+                }
                 self.keys.last_input = crate::keys::InputKind::Keyboard;
                 self.key(event.key_code(), event.state(), event.time_msec())
             }

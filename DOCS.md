@@ -256,6 +256,16 @@ It is also the compositor's input method (text-input-v3, version 2). Application
 
 Show it with the gamepad's left stick button (action `keyboard`), a hotkey calling `keys.toggle`, or `keys.show`.
 
+### 4.10c Remotes (NeonRemote)
+
+NeonRemote drives the shell with IR-pointer remotes paired over Bluetooth (the kernel's `hid-wiimote` driver; pair them from the Options channel's NeonRemote item, [13](#13-options-channel)). Point at the screen with the sensor bar in front of it and the pointer follows: the midpoint of the bar's two IR clusters, corrected for how far the remote is rolled (from the dots, or the accelerometer while only one is seen), scaled by `remote.speed` and the calibration, smoothed by `remote.smoothing`. `remote.sensor_bar` says whether the bar sits below or above the screen; `invert_x`/`invert_y` fix a mirrored pointer. Without the bar in view, a remote with the gyro moves the pointer like an air mouse (`remote.pointer`: `auto`, `ir`, `motion`; `motion_speed`).
+
+Buttons run the gamepad actions of [4.9](#49-gamepads) (`remote.buttons`; by default A clicks, B goes back, Home goes home, + and − flip pages, 1 shows NeonKeys, 2 is the secondary click and the pad moves the selection). Hold A and press B over a tile to pick it up; move and let go of A to drop it. `remote.gestures` maps `tilt_left`/`tilt_right` (roll past 50° and hold), `shake` and `flick_up`/`flick_down` to actions too (tilts flip pages by default).
+
+Calibrate with the Options item's *Calibrate pointer* (or `remote.calibrate {"corner": "start"}`): aim at each of the two targets and press A; B cancels. The result is saved as `remote.calibration`; `{"corner": "reset"}` clears it.
+
+The compositor reads the remotes' input devices itself. `data/70-neontv-remote.rules` (installed by `make install` with `PREFIX=/usr`) lets the user at the seat open them; without it NeonRemote uses the session's device access where it can, and the buttons still work through libinput. Key presses libinput also sees from a remote are never typed. `remote.state` lists connected remotes (player, battery, Bluetooth address, whether the bar is in view); `remote.inject` feeds a virtual remote (buttons, IR dots, accelerometer, gyro) for scripts and tests.
+
 ### 4.11 Screens (NeonDisplays)
 
 Every connected display lights up (headless: every `--size`), unless `display.outputs.<connector>.enabled` is off. The **primary** screen (`display.primary`, a connector name such as `HDMI-A-1`; empty: the first one found) carries the channel grid. Each screen takes its mode (`preferred`, `WIDTHxHEIGHT` or `WIDTHxHEIGHT@HZ`, the closest refresh winning), `transform` and `scale` (0: `display.default_scale`) from `display.outputs.<connector>`. Changes apply live, and plugging or unplugging a display re-runs the setup. Clients see each screen as its own `wl_output` with its position (xdg-output), so layer-shell bars and lock screens can use every screen; windows get `wl_surface.enter` and their preferred fractional scale (wp-fractional-scale) from the screen they show on.
@@ -918,7 +928,7 @@ Layout of the Options channel pages.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `settings_menu.pages` | array of array of string | *(see `config get --layer defaults`)* | Items on each Options page. Item ids: `display`, `audio`, `theme`, `icons`, `sounds`, `input`, `gamepad`, `hotkeys`, `cursor`, `store`, `files`, `telemetry`, `modes`, `system`. |
+| `settings_menu.pages` | array of array of string | *(see `config get --layer defaults`)* | Items on each Options page. Item ids: `display`, `remote`, `keys`, `audio`, `theme`, `icons`, `sounds`, `input`, `gamepad`, `hotkeys`, `cursor`, `store`, `files`, `telemetry`, `modes`, `system`. |
 | `settings_menu.wrap_pages` | boolean | `true` | Paging past the last page wraps around. |
 | `settings_menu.show_page_numbers` | boolean | `true` | Show "page 1/3" style numbering. |
 
@@ -973,6 +983,29 @@ NeonKeys, the on-screen keyboard.
 | `keys.layout` | enum | `"qwerty"` | Letter arrangement (text goes to text-input applications exactly as shown; others get US key codes). Values: `qwerty`, `qwertz`, `azerty`. |
 | `keys.height` | float | `0.38` | Height as a fraction of the screen (0.2–0.6). Range 0.2–0.6. |
 | `keys.resize_windows` | boolean | `true` | Shrink focused windows so the keyboard does not cover them. |
+
+#### `[remote]`
+
+NeonRemote: IR-pointer remotes paired over Bluetooth (the kernel's hid-wiimote driver).
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `remote.enabled` | boolean | `true` | Use NeonRemotes connected through Bluetooth. |
+| `remote.pointer` | enum | `"auto"` | What moves the pointer. Values: `auto` (The sensor bar when the camera sees it, otherwise the gyro), `ir` (Only the sensor bar), `motion` (Only the gyro ("air mouse")). |
+| `remote.sensor_bar` | enum | `"below"` | Where the sensor bar sits. Values: `below` (Under the screen), `above` (On top of the screen). |
+| `remote.speed` | float | `1.0` | Pointer sensitivity (how far the pointer travels for a turn of the remote). Range 0.2–5. |
+| `remote.smoothing` | float | `0.45` | Pointer smoothing (0 = raw, 0.9 = very smooth). Range 0–0.95. |
+| `remote.motion_speed` | float | `1.0` | Gyro (air mouse) pointer speed. Range 0.1–10. |
+| `remote.invert_x` | boolean | `false` | Mirror the pointer's horizontal movement (if it moves the wrong way). |
+| `remote.invert_y` | boolean | `false` | Mirror the pointer's vertical movement. |
+| **`remote.calibration`** | table | | Pointer calibration. |
+| `remote.calibration.x_offset` | float | `0.0` | Horizontal offset (fraction of the screen). |
+| `remote.calibration.y_offset` | float | `0.0` | Vertical offset (fraction of the screen). |
+| `remote.calibration.x_scale` | float | `1.0` | Horizontal gain. |
+| `remote.calibration.y_scale` | float | `1.0` | Vertical gain. |
+| `remote.buttons` | map of string | *(see `config get --layer defaults`)* | Button → action: `a`, `b`, `one`, `two`, `plus`, `minus`, `home`, `up`, `down`, `left`, `right` (gamepad action names; A held then B picks up a tile). |
+| `remote.gestures` | map of string | *(see `config get --layer defaults`)* | Gesture → action (empty: off): `shake`, `tilt_left`, `tilt_right` (roll the remote past 50° and hold), `flick_up`, `flick_down`. |
+| `remote.accel_g` | float | `100.0` | Accelerometer units per g (driver dependent). At least 1. |
 | `modes` | map of table | *(see `config get --layer defaults`)* | Mode profiles, keyed by name. Each profile is a partial configuration applied while the mode is active. |
 
 #### `[modes.<name>]`
@@ -1077,6 +1110,8 @@ Clients can publish their own topics with `events.emit`. Topics in the daemon's 
 | `keys.visible` | `visible`, `auto` — NeonKeys appeared or went away |
 | `keys.text_input` | `active` — an application's text field took or lost the keyboard |
 | `keys.pressed` | `key` |
+| `remote.connected` / `remote.disconnected` | `player` (and `virtual` for injected remotes) |
+| `remote.gesture` | `gesture`, `action` |
 | `display.changed` | `layout`, `screens: [{name, x, y, w, h, primary, mirror, channel}]` — the screens or their arrangement changed |
 | `display.night_light` | `temperature`, `strength` — night light's temperature changed |
 | `telemetry.sample` | as `telemetry.get` (without histories), every sample while `telemetry.enabled` |
@@ -1193,6 +1228,9 @@ A `Package` is `{id, backend, name, version, description, repo, installed, insta
 | `keys.show` / `keys.hide` / `keys.toggle` | – | shows or hides NeonKeys; the state |
 | `keys.press` | `key`: a character, or `backspace`, `enter`, `shift`, `space`, `left`, `right`, `page`, `hide` | presses a key of the panel; the state |
 | `keys.type` | `text` | types text (committed to a text field, else key presses); the state |
+| `remote.state` | – | `enabled`, `calibrating`, `remotes: [{player, virtual, battery, address, ir_visible, gyro, held, accel, devices}]` |
+| `remote.inject` | `player` (default 1), `events: [{type: "button", button, pressed} \| {type: "ir", dots: [[x, y]…]} \| {type: "accel", x, y, z} \| {type: "gyro", x, y, z}]` (camera pixels 1024×768; each `ir`/`accel`/`gyro` event ends a report; `at_ms` offsets its time) | the state |
+| `remote.calibrate` | `corner`: `start` (targets on screen), `top_left`, `bottom_right` (record where the remote points for the target at 10 % / 90 %), `cancel`, `reset` | what was recorded; with both, the saved `calibration` |
 | `compositor.tablet` | `x`, `y`, `pressure` (0–1), `down` (tip), `out` (leave proximity) | moves the virtual tablet's pen; `near`, `down`, `x`, `y` |
 | `compositor.pointer` | `x`, `y` | synthetic pointer motion; returns position and hover |
 | `compositor.click` | `x`?, `y`?, `button`? | synthetic click |
@@ -1236,6 +1274,7 @@ The synthetic input methods exist for automation and tests (the headless backend
 | `settings.page` | `page` | shows an item page (0-based) |
 | `settings.set` | `path`, `value` | sets a key of the open item, applied live and saved (`NOT_FOUND` for keys not on it) |
 | `settings.screen` | `output`, and `key` + `value` (`layout`, `primary`, `mode`, `transform`, `scale`, `enabled`, `channel`) or `x` + `y` (move, snapping to the other screens' edges) | as the Display item's screen panel; the state includes `screens` and `screen` |
+| `settings.remote` | `action`: `search`, `stop`, `pair`, `forget` (with `address`), `calibrate` | as the NeonRemote item's buttons; the state includes `bluetooth` (`adapter`, `discovering`, `remotes`, `error`, `busy`) and `remote_cards` |
 
 **Storage** (provided by `neontv-files` while it runs, see [14](#14-storage-channel))
 
@@ -1554,7 +1593,7 @@ The built-in `neon-default` pack provides every shell glyph and inherits `hicolo
 
 ## 13. Options channel
 
-`neontv-settings` is the Options channel (`app_id = "org.neontv.Settings"`), opened from its tile or the left corner button. Its home shows `settings_menu.pages`: pages of item tiles (1/2/3 by default) that flip with the arrow buttons (`settings_menu.wrap_pages` wraps around).
+`neontv-settings` is the Options channel (`app_id = "org.neontv.Settings"`), opened from its tile or the left corner button. Its home shows `settings_menu.pages`: pages of item tiles (1–4 by default) that flip with the arrow buttons (`settings_menu.wrap_pages` wraps around).
 
 | Item | What it edits |
 |---|---|
@@ -1562,6 +1601,8 @@ The built-in `neon-default` pack provides every shell glyph and inherits `hicolo
 | Audio, Input, Gamepad, Pointer, Homebrew Store, Storage, Telemetry, Hotkeys, Sounds | every key under its sections: toggles, choice chips, sliders with steps and ranges, text fields, colours, and raw JSON for lists and maps |
 | Theme, Icons | the installed packs as cards (click to switch live), accent colour swatches (`theme.overrides.accent` and the tile glow), and the related keys |
 | Sounds | plays each cue to try it |
+| NeonRemote | remotes BlueZ knows about: *Search* (powers the adapter and discovers for 40 s; press SYNC or 1 and 2 on the remote), *Pair* (pairs, trusts so it reconnects by itself, connects), *Forget*; each connected one with its player number and battery; *Calibrate pointer*; and the `remote.*` keys |
+| NeonKeys | the on-screen keyboard's keys |
 | Modes | the six modes as cards; picking one switches live and saves `general.mode` |
 | System | the session, versions, backends and paths; save everything, reload the files, or leave the session |
 

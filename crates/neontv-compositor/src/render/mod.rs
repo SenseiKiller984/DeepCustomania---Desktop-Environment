@@ -624,6 +624,36 @@ fn screen_overlays<R>(
     }
 }
 
+/// NeonRemote calibration: a target to aim at and what to do.
+fn calibration_target<R>(
+    sc: &mut Scene<'_, R>,
+    assets: &mut AssetEngine,
+    cfg: &neontv_config::Config,
+    pal: &Palette,
+    area: Rect,
+    tx: f64,
+    ty: f64,
+) where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Clone + Send + 'static,
+{
+    sc.rect("calibrate/dim", area, [0.0, 0.0, 0.0, 0.55]);
+    let (cx, cy) = (area.x + tx * area.w, area.y + ty * area.h);
+    let accent = pal.accent.to_f32();
+    for (i, size) in [56.0, 34.0].into_iter().enumerate() {
+        sc.outline(&format!("calibrate/ring{i}"), Rect::new(cx - size / 2.0, cy - size / 2.0, size, size), 3.0, accent);
+    }
+    sc.rect("calibrate/h", Rect::new(cx - 40.0, cy - 1.5, 80.0, 3.0), accent);
+    sc.rect("calibrate/v", Rect::new(cx - 1.5, cy - 40.0, 3.0, 80.0), accent);
+    let text = "NeonRemote calibration: aim at the target and press A. B cancels.";
+    if let Some(r) = assets.text(text, &cfg.fonts.title, "title", sc.scale, pal.text, Some(area.w * 0.8)) {
+        let (w, h) = sc.natural(&r);
+        let (x, y) = (area.x + (area.w - w) / 2.0, area.y + (area.h - h) / 2.0);
+        sc.rect("calibrate/plate", Rect::new(x - 24.0, y - 14.0, w + 48.0, h + 28.0), [0.0, 0.0, 0.0, 0.8]);
+        sc.image_at("calibrate/hint", &r, x, y, 1.0);
+    }
+}
+
 /// The label `display.identify` shows on a screen.
 fn identify_label(neon: &Neon, output_name: &str) -> Option<String> {
     if neon.now() >= neon.displays.identify_until_ms {
@@ -872,6 +902,7 @@ where
     let shader_bg = neon.visual.shader_bg;
     let tint = neon.displays.tint;
     let label = output.as_ref().and_then(|o| identify_label(neon, &o.name()));
+    let calibrate_target = neon.remotes.calibrating.map(crate::remote::Corner::target);
     // A spectrum counts while the sound service keeps it coming.
     let spectrum = neon.spectrum.as_ref().filter(|(_, at)| now - at < 1500.0).map(|(b, _)| b.clone());
     let assets = &mut neon.assets;
@@ -1601,6 +1632,9 @@ where
         sc.rect("idle/dim", layout.output, [0.0, 0.0, 0.0, 0.6]);
     }
     screen_overlays(&mut sc, assets, cfg, &pal, "primary", layout.output, tint, label);
+    if let Some((tx, ty)) = calibrate_target {
+        calibration_target(&mut sc, assets, cfg, &pal, layout.output, tx, ty);
+    }
 
     if draw_cursor {
         let pos = neon.pointer_location;

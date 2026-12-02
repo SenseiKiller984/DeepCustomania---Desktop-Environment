@@ -10,6 +10,7 @@ BINDIR  := $(DESTDIR)$(PREFIX)/bin
 DATADIR := $(DESTDIR)$(PREFIX)/share/neontv
 DOCDIR  := $(DESTDIR)$(PREFIX)/share/doc/neontv
 SESSDIR := $(DESTDIR)$(PREFIX)/share/wayland-sessions
+UDEVDIR := $(DESTDIR)$(PREFIX)/lib/udev/rules.d
 TARGET  := target/$(if $(filter dev,$(PROFILE)),debug,$(PROFILE))
 BINS    := neontvd neontv-session neontv-compositor neontv-sound neontv-store neontv-settings neontv-files neontv-polkit neontvctl
 
@@ -49,11 +50,14 @@ install:
 	install -m644 DOCS.md README.md $(DOCDIR)/
 	# Display managers list Wayland sessions from here.
 	install -Dm644 data/neontv.desktop $(SESSDIR)/neontv.desktop
+	# NeonRemote: access to paired remotes for the user at the seat.
+	install -Dm644 data/70-neontv-remote.rules $(UDEVDIR)/70-neontv-remote.rules
 
 uninstall:
 	for b in $(BINS); do rm -f $(BINDIR)/$$b; done
 	rm -rf $(DATADIR) $(DOCDIR)
 	rm -f $(SESSDIR)/neontv.desktop
+	rm -f $(UDEVDIR)/70-neontv-remote.rules
 
 clean:
 	$(CARGO) clean

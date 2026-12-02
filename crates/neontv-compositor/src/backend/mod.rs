@@ -94,3 +94,21 @@ pub fn set_gamma(
     neon.displays.recorded.insert(output.name(), (source.to_owned(), ramps.to_vec()));
     Ok(())
 }
+
+/// Open an input device for reading (non-blocking): directly when the user
+/// may (the NeonRemote udev rule grants it), else through the seat session
+/// on the DRM backend.
+pub fn open_input(neon: &mut crate::state::Neon, path: &std::path::Path) -> Option<std::os::fd::OwnedFd> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let direct = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)
+        .ok()
+        .map(std::os::fd::OwnedFd::from);
+    match (direct, &mut neon.backend) {
+        (Some(fd), _) => Some(fd),
+        (None, Backend::Udev(u)) => u.open_input(path),
+        (None, _) => None,
+    }
+}

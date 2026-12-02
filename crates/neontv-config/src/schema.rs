@@ -87,6 +87,8 @@ section! {
         pub session: Session,
         /// NeonKeys, the on-screen keyboard.
         pub keys: Keys,
+        /// NeonRemote: IR-pointer remotes paired over Bluetooth (the kernel's hid-wiimote driver).
+        pub remote: Remote,
         /// Mode profiles, keyed by name. Each profile is a partial configuration applied while the mode is active.
         #[default(crate::modes::builtin_modes())]
         pub modes: BTreeMap<String, ModeProfile>,
@@ -132,6 +134,108 @@ section! {
         /// Shrink focused windows so the keyboard does not cover them.
         #[default = true]
         pub resize_windows: bool,
+    }
+}
+
+// ───────────────────────────── NeonRemote ─────────────────────────────
+
+choice! {
+    pub enum RemotePointer {
+        /// The sensor bar when the camera sees it, otherwise the gyro.
+        #[default]
+        Auto,
+        /// Only the sensor bar.
+        Ir,
+        /// Only the gyro ("air mouse").
+        Motion,
+    }
+}
+
+choice! {
+    pub enum SensorBar {
+        /// Under the screen.
+        #[default]
+        Below,
+        /// On top of the screen.
+        Above,
+    }
+}
+
+section! {
+    /// Pointer calibration (`remote.calibrate` sets it from two corners).
+    pub struct RemoteCalibration {
+        /// Horizontal offset (fraction of the screen).
+        pub x_offset: f64,
+        /// Vertical offset (fraction of the screen).
+        pub y_offset: f64,
+        /// Horizontal gain.
+        #[default = 1.0]
+        pub x_scale: f64,
+        /// Vertical gain.
+        #[default = 1.0]
+        pub y_scale: f64,
+    }
+}
+
+fn default_remote_buttons() -> BTreeMap<String, String> {
+    [
+        ("a", "click"),
+        ("b", "back"),
+        ("home", "home"),
+        ("plus", "page_next"),
+        ("minus", "page_prev"),
+        ("one", "keyboard"),
+        ("two", "secondary_click"),
+        ("up", "up"),
+        ("down", "down"),
+        ("left", "left"),
+        ("right", "right"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), v.to_owned()))
+    .collect()
+}
+
+fn default_remote_gestures() -> BTreeMap<String, String> {
+    [("tilt_left", "page_prev"), ("tilt_right", "page_next"), ("shake", ""), ("flick_up", ""), ("flick_down", "")]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect()
+}
+
+section! {
+    pub struct Remote {
+        /// Use NeonRemotes connected through Bluetooth.
+        #[default = true]
+        pub enabled: bool,
+        /// What moves the pointer.
+        pub pointer: RemotePointer,
+        /// Where the sensor bar sits.
+        pub sensor_bar: SensorBar,
+        /// Pointer sensitivity (how far the pointer travels for a turn of the remote).
+        #[default = 1.0]
+        pub speed: f64,
+        /// Pointer smoothing (0 = raw, 0.9 = very smooth).
+        #[default = 0.45]
+        pub smoothing: f64,
+        /// Gyro (air mouse) pointer speed.
+        #[default = 1.0]
+        pub motion_speed: f64,
+        /// Mirror the pointer's horizontal movement (if it moves the wrong way).
+        pub invert_x: bool,
+        /// Mirror the pointer's vertical movement.
+        pub invert_y: bool,
+        /// Pointer calibration.
+        pub calibration: RemoteCalibration,
+        /// Button → action: `a`, `b`, `one`, `two`, `plus`, `minus`, `home`, `up`, `down`, `left`, `right` (gamepad action names; A held then B picks up a tile).
+        #[default(default_remote_buttons())]
+        pub buttons: BTreeMap<String, String>,
+        /// Gesture → action (empty: off): `shake`, `tilt_left`, `tilt_right` (roll the remote past 50° and hold), `flick_up`, `flick_down`.
+        #[default(default_remote_gestures())]
+        pub gestures: BTreeMap<String, String>,
+        /// Accelerometer units per g (driver dependent).
+        #[default = 100.0]
+        pub accel_g: f64,
     }
 }
 
@@ -1736,10 +1840,11 @@ section! {
 
 section! {
     pub struct SettingsMenu {
-        /// Items on each Options page. Item ids: `display`, `audio`, `theme`, `icons`, `sounds`, `input`, `gamepad`, `hotkeys`, `cursor`, `store`, `files`, `telemetry`, `modes`, `system`.
+        /// Items on each Options page. Item ids: `display`, `remote`, `keys`, `audio`, `theme`, `icons`, `sounds`, `input`, `gamepad`, `hotkeys`, `cursor`, `store`, `files`, `telemetry`, `modes`, `system`.
         #[default(vec![
             svec(&["display", "audio", "theme", "icons"]),
             svec(&["input", "gamepad", "hotkeys", "cursor"]),
+            svec(&["remote", "keys", "sounds", "modes"]),
             svec(&["store", "files", "telemetry", "system"]),
         ])]
         pub pages: Vec<Vec<String>>,

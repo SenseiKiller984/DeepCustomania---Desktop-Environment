@@ -1,0 +1,4 @@
+# NeonRemote: let the user at the seat read paired IR-pointer remotes
+# (buttons, IR camera, accelerometer, gyro) handled by the kernel's
+# hid-wiimote driver, so the NeonTV compositor can track them.
+SUBSYSTEM=="input", KERNEL=="event*", KERNELS=="0005:057E:0306.*|0005:057E:0330.*", TAG+="uaccess"

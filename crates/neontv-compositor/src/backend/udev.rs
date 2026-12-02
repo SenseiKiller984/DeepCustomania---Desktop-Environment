@@ -466,6 +466,11 @@ fn render(neon: &mut Neon) {
 }
 
 impl UdevData {
+    /// Open an input device through the session (non-blocking).
+    pub fn open_input(&mut self, path: &std::path::Path) -> Option<std::os::fd::OwnedFd> {
+        self.session.open(path, OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK).ok()
+    }
+
     /// Connected screens (enabled or not) with their modes.
     pub fn known_outputs(&self) -> Vec<crate::displays::KnownOutput> {
         connected(&self.drm)

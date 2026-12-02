@@ -1,6 +1,6 @@
 //! `neontv-settings`: the Options channel.
 //!
-//! Pages of items (`settings_menu.pages`, 1/2/3 by default); each item edits
+//! Pages of items (`settings_menu.pages`, four by default); each item edits
 //! part of the configuration. Rows are generated from `config.keys` (type,
 //! description, allowed values and ranges) so every key is editable, with
 //! dedicated panels for theme and icon packs, accent colours, modes, sound
@@ -8,13 +8,14 @@
 //! saved to the user's `neontv.toml`. The `settings` namespace drives it from
 //! scripts and tests.
 
+pub mod bluez;
 pub mod catalog;
 pub mod screens;
 
 mod ui {
     slint::slint! {
         #[edition = "1.19"]
-        export { OptionsWindow, ItemTile, Row, PackCard, ModeCard, Pair, Palette, ScreenBox, Choice } from "../ui/options.slint";
+        export { OptionsWindow, ItemTile, Row, PackCard, ModeCard, Pair, Palette, ScreenBox, Choice, RemoteCard } from "../ui/options.slint";
     }
 }
 
@@ -57,6 +58,7 @@ enum Pending {
     Packs,
     Modes,
     Displays,
+    Remotes,
     Info(&'static str),
     Set(String),
     Ignore(String),
@@ -84,6 +86,12 @@ pub struct Options {
     /// `display.list` from the compositor, and the selected screen.
     displays: Value,
     screen_sel: Option<String>,
+    /// NeonRemote: BlueZ (on its own thread) and the compositor's view.
+    bt: Option<bluez::Worker>,
+    bt_snap: bluez::Snapshot,
+    bt_error: Option<String>,
+    bt_busy: Option<String>,
+    remotes: Value,
 }
 
 impl std::fmt::Debug for Options {
@@ -120,6 +128,11 @@ pub fn main_with_args(args: Args) -> anyhow::Result<()> {
         initial_item: args.item,
         displays: Value::Null,
         screen_sel: None,
+        bt: None,
+        bt_snap: bluez::Snapshot::default(),
+        bt_error: None,
+        bt_busy: None,
+        remotes: Value::Null,
     });
     wire(&ui);
     with_app::<Options, _>(Options::refresh);
@@ -160,6 +173,10 @@ fn wire(ui: &OptionsWindow) {
         })
     });
     ui.on_identify(|| go(Options::identify));
+    ui.on_remote_search(|on| go(|o| o.remote_action(if on { "search" } else { "stop" }, "")));
+    ui.on_remote_pair(|a| go(|o| o.remote_action("pair", &a)));
+    ui.on_remote_forget(|a| go(|o| o.remote_action("forget", &a)));
+    ui.on_remote_calibrate(|| go(|o| o.remote_action("calibrate", "")));
 }
 
 fn pairs(list: &[(String, String)]) -> ModelRc<ui::Pair> {
@@ -181,7 +198,15 @@ impl App for Options {
                 self.calls.introduce(
                     "neontv-settings",
                     Some("settings"),
-                    &["config.changed", "theme.changed", "icons.changed", "mode.changed", "display.changed"],
+                    &[
+                        "config.changed",
+                        "theme.changed",
+                        "icons.changed",
+                        "mode.changed",
+                        "display.changed",
+                        "remote.connected",
+                        "remote.disconnected",
+                    ],
                     Pending::Ignore,
                 );
                 let _ = self.calls.call("config.get", json!({}), Pending::Config);
@@ -211,6 +236,9 @@ impl App for Options {
                 }
                 "theme.changed" | "icons.changed" => self.load_extra(),
                 "display.changed" if self.item.is_some_and(|i| i.extra == Extra::Displays) => self.load_extra(),
+                "remote.connected" | "remote.disconnected" if self.item.is_some_and(|i| i.extra == Extra::Remotes) => {
+                    let _ = self.calls.call("remote.state", Value::Null, Pending::Remotes);
+                }
                 _ => {}
             },
             BridgeEvent::Call(req) => {
@@ -254,6 +282,7 @@ impl Options {
             Pending::Packs => self.packs = v.as_array().cloned().unwrap_or_default(),
             Pending::Modes => self.modes = v.as_array().cloned().unwrap_or_default(),
             Pending::Displays => self.displays = v,
+            Pending::Remotes => self.remotes = v,
             Pending::Info(what) => {
                 self.info.insert(what, v);
             }
@@ -301,6 +330,10 @@ impl Options {
             }
             Extra::Displays => {
                 let _ = self.calls.call("display.list", Value::Null, Pending::Displays);
+            }
+            Extra::Remotes => {
+                let _ = self.calls.call("remote.state", Value::Null, Pending::Remotes);
+                self.bluez().send(bluez::Command::Watch(true));
             }
             Extra::None | Extra::Sounds | Extra::Hotkeys => {}
         }
@@ -465,6 +498,9 @@ impl Options {
 
     pub fn back(&mut self) {
         self.flush_numbers();
+        if let Some(bt) = &self.bt {
+            bt.send(bluez::Command::Watch(false));
+        }
         self.item = None;
         self.refresh();
     }
@@ -703,6 +739,7 @@ impl Options {
             Extra::Hotkeys => "hotkeys",
             Extra::System => "system",
             Extra::Displays => "displays",
+            Extra::Remotes => "remotes",
         };
         ui.set_extra(extra.into());
         ui.set_packs(model(self.pack_cards()));
@@ -745,6 +782,11 @@ impl Options {
         if item.extra == Extra::Displays {
             self.screens_to_ui(&ui);
         }
+        if item.extra == Extra::Remotes {
+            ui.set_remote_cards(model(self.remote_cards()));
+            ui.set_remote_searching(self.bt_snap.discovering);
+            ui.set_remote_note(self.remote_note().into());
+        }
     }
 
     fn state_json(&self) -> Value {
@@ -760,6 +802,14 @@ impl Options {
             "pairs": self.info_pairs(),
             "screens": self.screen_list().iter().map(|s| json!({"name": s.name, "x": s.x, "y": s.y, "active": s.active, "primary": s.primary, "info": s.info})).collect::<Vec<_>>(),
             "screen": self.selected_screen().map(|s| s.name),
+            "bluetooth": {
+                "adapter": self.bt_snap.adapter,
+                "discovering": self.bt_snap.discovering,
+                "remotes": self.bt_snap.remotes,
+                "error": self.bt_error,
+                "busy": self.bt_busy,
+            },
+            "remote_cards": self.remote_cards().iter().map(|c| json!({"address": c.address.as_str(), "title": c.title.as_str(), "status": c.status.as_str()})).collect::<Vec<_>>(),
         })
     }
 
@@ -801,6 +851,24 @@ impl Options {
                 }
                 self.set(&path, value);
             }
+            "settings.remote" => {
+                #[derive(Deserialize, Default)]
+                #[serde(default)]
+                struct R {
+                    action: String,
+                    address: String,
+                }
+                let r: R = neontv_ui::params(params)?;
+                if !matches!(r.action.as_str(), "search" | "stop" | "pair" | "forget" | "calibrate") {
+                    return Err(RpcError::invalid_params("action is search, stop, pair, forget or calibrate"));
+                }
+                if matches!(r.action.as_str(), "pair" | "forget")
+                    && !self.bt_snap.remotes.iter().any(|f| f.address.eq_ignore_ascii_case(&r.address))
+                {
+                    return Err(RpcError::new(code::NOT_FOUND, format!("no remote {:?}", r.address)));
+                }
+                self.remote_action(&r.action, &r.address);
+            }
             "settings.screen" => {
                 #[derive(Deserialize, Default)]
                 #[serde(default)]
@@ -831,6 +899,121 @@ impl Options {
             _ => return Err(RpcError::method_not_found(method)),
         }
         Ok(self.state_json())
+    }
+}
+
+impl Options {
+    /// The BlueZ worker (started the first time it's needed).
+    fn bluez(&mut self) -> &bluez::Worker {
+        self.bt.get_or_insert_with(|| {
+            bluez::Worker::spawn(|report| {
+                let _ = slint::invoke_from_event_loop(move || go(|o| o.on_bluez(report)));
+            })
+        })
+    }
+
+    fn on_bluez(&mut self, r: bluez::Report) {
+        match r.snapshot {
+            Ok(s) => {
+                self.bt_snap = s;
+                self.bt_error = None;
+            }
+            Err(e) => self.bt_error = Some(e),
+        }
+        if let Some((what, result)) = r.done {
+            if what == "pair" || what == "forget" {
+                self.bt_busy = None;
+            }
+            self.status = match (what.as_str(), result) {
+                (_, Err(e)) => format!("NeonRemote: {what} failed: {e}"),
+                ("pair", Ok(())) => "NeonRemote paired: it reconnects by itself from now on".into(),
+                ("forget", Ok(())) => "NeonRemote forgotten".into(),
+                ("search", Ok(())) if self.bt_snap.discovering => {
+                    "Searching: press SYNC under the battery cover (or 1 and 2) on the remote".into()
+                }
+                _ => self.status.clone(),
+            };
+            let _ = self.calls.call("remote.state", Value::Null, Pending::Remotes);
+        }
+        self.refresh();
+    }
+
+    /// Search, stop, pair, forget or calibrate.
+    fn remote_action(&mut self, action: &str, address: &str) {
+        let path =
+            self.bt_snap.remotes.iter().find(|f| f.address.eq_ignore_ascii_case(address)).map(|f| f.path.clone());
+        match (action, path) {
+            ("search", _) => self.bluez().send(bluez::Command::Search(true)),
+            ("stop", _) => self.bluez().send(bluez::Command::Search(false)),
+            ("pair", Some(p)) => {
+                self.bt_busy = Some(format!("Pairing {address}…"));
+                self.status = "Pairing… keep the remote's lights blinking".into();
+                self.bluez().send(bluez::Command::Pair(p));
+            }
+            ("forget", Some(p)) => {
+                self.bt_busy = Some(format!("Forgetting {address}…"));
+                self.bluez().send(bluez::Command::Forget(p));
+            }
+            ("calibrate", _) => {
+                let _ = self.calls.call(
+                    "remote.calibrate",
+                    json!({"corner": "start"}),
+                    Pending::Set("NeonRemote calibration".into()),
+                );
+                self.status = "Calibrating: aim at each target and press A".into();
+            }
+            _ => self.status = format!("no remote {address:?}"),
+        }
+        self.refresh();
+    }
+
+    /// BlueZ's remotes, with what the compositor knows (player, battery).
+    fn remote_cards(&self) -> Vec<ui::RemoteCard> {
+        let live = self.remotes["remotes"].as_array().cloned().unwrap_or_default();
+        self.bt_snap
+            .remotes
+            .iter()
+            .map(|f| {
+                let seen =
+                    live.iter().find(|r| r["address"].as_str().is_some_and(|a| a.eq_ignore_ascii_case(&f.address)));
+                let status = match (f.paired, f.connected, seen) {
+                    (_, true, Some(r)) => {
+                        let battery = r["battery"].as_u64().map(|b| format!(" · battery {b}%")).unwrap_or_default();
+                        let ir = if r["ir_visible"] == true { " · sees the sensor bar" } else { "" };
+                        format!("Player {}{battery}{ir}", r["player"])
+                    }
+                    (_, true, None) => "Connected".to_owned(),
+                    (true, false, _) => "Paired · press any button to connect".to_owned(),
+                    (false, _, _) => "Found · pair to use it".to_owned(),
+                };
+                ui::RemoteCard {
+                    address: f.address.as_str().into(),
+                    title: if f.plus { "NeonRemote Plus" } else { "NeonRemote" }.into(),
+                    status: status.into(),
+                    paired: f.paired,
+                    connected: f.connected,
+                }
+            })
+            .collect()
+    }
+
+    fn remote_note(&self) -> String {
+        if let Some(b) = &self.bt_busy {
+            return b.clone();
+        }
+        if let Some(e) = &self.bt_error {
+            return e.clone();
+        }
+        if self.bt_snap.adapter.is_none() {
+            return "Looking for a Bluetooth adapter…".into();
+        }
+        if self.bt_snap.discovering {
+            return "Searching… press SYNC under the battery cover (or hold 1 and 2).".into();
+        }
+        if self.bt_snap.remotes.is_empty() {
+            return "No remotes yet: Search, then press SYNC on the remote.".into();
+        }
+        String::new()
     }
 }
 

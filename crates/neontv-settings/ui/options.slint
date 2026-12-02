@@ -63,6 +63,14 @@ export struct Choice {
     current: bool,
 }
 
+export struct RemoteCard {
+    address: string,
+    title: string,
+    status: string,
+    paired: bool,
+    connected: bool,
+}
+
 export struct Pair {
     key: string,
     value: string,
@@ -205,6 +213,9 @@ export component OptionsWindow inherits Window {
     in property <[Choice]> screen-modes;
     in property <[Choice]> screen-rotations;
     in property <[Choice]> screen-scales;
+    in property <[RemoteCard]> remote-cards;
+    in property <bool> remote-searching;
+    in property <string> remote-note;
 
     callback open-item(string);
     callback back();
@@ -223,6 +234,10 @@ export component OptionsWindow inherits Window {
     callback move-screen(string, float, float);
     callback screen-set(string, string, string);
     callback identify();
+    callback remote-search(bool);
+    callback remote-pair(string);
+    callback remote-forget(string);
+    callback remote-calibrate();
 
     property <length> pad: 40px;
 
@@ -563,6 +578,47 @@ export component OptionsWindow inherits Window {
                         text: root.screen-channel;
                         placeholder: "empty: clock";
                         accepted(t) => { root.screen-set(root.screen-name, "channel", t); }
+                    }
+                }
+            }
+
+            // NeonRemote: search, pair, forget, calibrate.
+            if root.extra == "remotes": HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                height: 34px;
+                Text { text: "Remotes"; color: Palette.text; font-size: 18px; font-weight: 700; vertical-alignment: center; }
+                Rectangle { width: 12px; }
+                NeonButton {
+                    text: root.remote-searching ? "Stop searching" : "Search";
+                    primary: !root.remote-searching;
+                    clicked => { root.remote-search(!root.remote-searching); }
+                }
+                NeonButton { text: "Calibrate pointer"; clicked => { root.remote-calibrate(); } }
+            }
+            if root.extra == "remotes" && root.remote-note != "": Text {
+                text: root.remote-note;
+                color: Palette.text-dim;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            if root.extra == "remotes": VerticalLayout {
+                spacing: 8px;
+                for r in root.remote-cards: Rectangle {
+                    height: 62px;
+                    border-radius: 14px;
+                    background: r.connected ? Palette.accent.with-alpha(12%) : Palette.surface;
+                    border-width: r.connected ? 2px : 1px;
+                    border-color: r.connected ? Palette.accent : Palette.frame;
+                    Text { x: 20px; y: 10px; text: "◎ " + r.title; color: Palette.text; font-size: 16px; font-weight: 700; }
+                    Text { x: 20px; y: 34px; width: parent.width - 260px; text: r.address + " · " + r.status; color: Palette.text-dim; font-size: 12px; overflow: elide; }
+                    HorizontalLayout {
+                        x: parent.width - self.width - 14px;
+                        y: 14px;
+                        height: 34px;
+                        spacing: 8px;
+                        if !r.paired: NeonButton { text: "Pair"; primary: true; clicked => { root.remote-pair(r.address); } }
+                        if r.paired: NeonButton { text: "Forget"; danger: true; clicked => { root.remote-forget(r.address); } }
                     }
                 }
             }

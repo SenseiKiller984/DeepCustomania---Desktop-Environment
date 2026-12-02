@@ -168,6 +168,10 @@ fn check(c: &Config) -> Checker {
         }
     }
     k.range("keys.height", c.keys.height, 0.2, 0.6);
+    k.range("remote.speed", c.remote.speed, 0.2, 5.0);
+    k.range("remote.smoothing", c.remote.smoothing, 0.0, 0.95);
+    k.range("remote.motion_speed", c.remote.motion_speed, 0.1, 10.0);
+    k.at_least("remote.accel_g", c.remote.accel_g, 1.0);
     let nl = &c.display.night_light;
     k.range("display.night_light.temperature", f64::from(nl.temperature), 1000.0, 10000.0);
     k.range("display.night_light.transition_min", f64::from(nl.transition_min), 0.0, 240.0);

@@ -31,6 +31,8 @@ pub struct Gamepad {
     scroll: f64,
     /// Which pointer button each held gamepad button pressed.
     held: Vec<(Button, u32)>,
+    /// The same for other controllers' buttons, by name.
+    held_named: Vec<(String, u32)>,
 }
 
 impl std::fmt::Debug for Gamepad {
@@ -210,6 +212,31 @@ impl Neon {
             Some(PadAction::Key(k)) => self.run_key_action(k),
             Some(PadAction::Call(method)) => self.invoke(&method, serde_json::Value::Null),
             None => tracing::warn!("gamepad button {name}: unknown action {action:?}"),
+        }
+    }
+
+    /// Run a gamepad-style action for any controller (`source` names the
+    /// button, so pointer buttons are released by the same one).
+    pub fn run_pad_action(&mut self, source: &str, action: &str, pressed: bool) {
+        let time = self.now() as u32;
+        if !pressed {
+            if let Some(i) = self.gamepad.held_named.iter().position(|(h, _)| h == source) {
+                let (_, code) = self.gamepad.held_named.remove(i);
+                self.pointer_button(code, ButtonState::Released, time);
+            }
+            return;
+        }
+        if action.is_empty() {
+            return;
+        }
+        match parse_action(action) {
+            Some(PadAction::Pointer(code)) => {
+                self.gamepad.held_named.push((source.to_owned(), code));
+                self.pointer_button(code, ButtonState::Pressed, time);
+            }
+            Some(PadAction::Key(k)) => self.run_key_action(k),
+            Some(PadAction::Call(method)) => self.invoke(&method, serde_json::Value::Null),
+            None => tracing::warn!("{source}: unknown action {action:?}"),
         }
     }
 

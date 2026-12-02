@@ -15,6 +15,7 @@ pub enum Extra {
     Hotkeys,
     System,
     Displays,
+    Remotes,
 }
 
 /// An Options item.
@@ -40,6 +41,24 @@ const ITEMS: &[Item] = &[
         prefixes: &["display"],
         exclude: &["display.outputs"],
         extra: Extra::Displays,
+    },
+    Item {
+        id: "remote",
+        title: "NeonRemote",
+        glyph: "◎",
+        hint: "Pair remotes, calibrate, buttons",
+        prefixes: &["remote"],
+        exclude: &["remote.calibration"],
+        extra: Extra::Remotes,
+    },
+    Item {
+        id: "keys",
+        title: "NeonKeys",
+        glyph: "⌨",
+        hint: "On-screen keyboard",
+        prefixes: &["keys"],
+        exclude: &[],
+        extra: Extra::None,
     },
     Item {
         id: "audio",
@@ -362,7 +381,8 @@ mod tests {
     #[test]
     fn default_pages() {
         let p = pages(&cfg());
-        assert_eq!(p.len(), 3);
+        assert_eq!(p.len(), 4);
+        assert_eq!(p[2].iter().map(|i| i.id).collect::<Vec<_>>(), ["remote", "keys", "sounds", "modes"]);
         assert_eq!(p[0].iter().map(|i| i.id).collect::<Vec<_>>(), ["display", "audio", "theme", "icons"]);
         let custom = json!({"settings_menu": {"pages": [["modes", "nope"], []]}});
         let p = pages(&custom);

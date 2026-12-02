@@ -145,6 +145,8 @@ pub struct Neon {
     pub tablets: crate::tablets::Virtual,
     /// NeonKeys, the on-screen keyboard and input method.
     pub keys: crate::keys::Keys,
+    /// NeonRemote: connected remotes.
+    pub remotes: crate::remote::Remotes,
     /// A pointer press on the shell, waiting for its release or a hold.
     pub press: Option<crate::input::Press>,
     pub press_id: u64,
@@ -269,6 +271,7 @@ impl Neon {
             tablet_manager,
             tablets: crate::tablets::Virtual::default(),
             keys,
+            remotes: crate::remote::Remotes::default(),
             press: None,
             press_id: 0,
             ipc,

@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Namespaces the compositor answers for.
-pub const NAMESPACES: &[&str] = &["grid", "channel", "window", "compositor", "session", "telemetry", "display", "keys"];
+pub const NAMESPACES: &[&str] =
+    &["grid", "channel", "window", "compositor", "session", "telemetry", "display", "keys", "remote"];
 
 #[derive(Debug)]
 pub(crate) enum Pending {
@@ -676,6 +677,28 @@ impl Neon {
             "session.autostart" => Ok(self.autostart.to_json()),
             "display.list" => Ok(self.display_list()),
             "keys.state" => Ok(self.keys_state()),
+            "remote.state" => Ok(self.remotes_json()),
+            "remote.inject" => {
+                #[derive(Deserialize, Default)]
+                #[serde(default)]
+                struct P {
+                    player: Option<usize>,
+                    events: Vec<Value>,
+                }
+                params::<P>(p).and_then(|P { player, events }| {
+                    self.remote_inject(player.unwrap_or(1), &events).map_err(RpcError::invalid_params)
+                })
+            }
+            "remote.calibrate" => {
+                #[derive(Deserialize, Default)]
+                #[serde(default)]
+                struct P {
+                    corner: String,
+                }
+                params::<P>(p).and_then(|P { corner }| {
+                    self.remote_calibrate(&corner).map_err(|e| RpcError::new(code::INVALID_PARAMS, e))
+                })
+            }
             "keys.show" | "keys.hide" | "keys.toggle" => {
                 let show = match method {
                     "keys.show" => true,

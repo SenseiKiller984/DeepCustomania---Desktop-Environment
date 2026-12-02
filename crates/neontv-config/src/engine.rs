@@ -735,6 +735,8 @@ fn is_open_map(p: &ConfigPath) -> bool {
         "store.category_overrides",
         "files.open_with",
         "session.env",
+        "remote.buttons",
+        "remote.gestures",
     ];
     let s = p.to_string();
     OPEN.contains(&s.as_str())
