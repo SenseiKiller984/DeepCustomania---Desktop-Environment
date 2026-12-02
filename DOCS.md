@@ -2,7 +2,7 @@
 
 NeonTV is a Linux desktop environment built around a **channel grid**: a 4×3 page of animated 16:9 tiles. Each tile is a channel: an application with a live window preview, a launcher, a system monitor, an audio visualiser, or one of the built-in channels (Homebrew Store, Options, Storage). Everything is configurable at runtime, and every change applies live with no restart and no re-login.
 
-> **Status.** Phases 1–3 are implemented: the core daemon (`neontvd`), the configuration engine, the IPC protocol, the package engine and `neontvctl`; the Wayland compositor with the channel grid, live previews, focus mode and hotkeys; and the themed shell — theme and icon packs with live swapping, tile labels, clock, telemetry graphs, the Bare Bones console, the gamepad pointer, the sound service with an audio visualiser, and the Homebrew Store channel. Every configuration key below is validated and editable live; the few that belong to Phase 4 components (the Options and Storage channels, GLSL shader backgrounds) only take visible effect once those exist. See [Roadmap](#13-roadmap).
+> **Status.** All four phases are implemented: the core daemon (`neontvd`), the configuration engine, the IPC protocol, the package engine and `neontvctl`; the Wayland compositor with the channel grid, live previews, focus mode, hotkeys, screen locking, screen capture and several screens; the themed shell with theme and icon packs, GLSL shader backgrounds, telemetry, the Bare Bones console, the gamepad pointer and the sound service; the Homebrew Store, Options and Storage channels; and the session itself: the `neontv-session` launcher, a display-manager entry, a polkit password prompt and an Arch `PKGBUILD`. Every configuration key below is validated and editable live. See [Roadmap](#16-roadmap).
 
 > **Names and assets.** NeonTV takes inspiration from console channel menus but uses no third-party trademarks, art, sounds or fonts. UI labels are generic (`Options`, `Storage`, `Homebrew Store`). Theme packs are a NeonTV format; users can install any pack they make or obtain.
 
@@ -20,7 +20,10 @@ Contents:
 10. [neontvctl](#10-neontvctl)
 11. [Theme pack format](#11-theme-pack-format)
 12. [Icon pack format](#12-icon-pack-format)
-13. [Roadmap](#13-roadmap)
+13. [Options channel](#13-options-channel)
+14. [Storage channel](#14-storage-channel)
+15. [Session, login and packaging](#15-session-login-and-packaging)
+16. [Roadmap](#16-roadmap)
 
 ---
 
@@ -58,10 +61,12 @@ Modes are plain data in `[modes.<name>]` (see [5.5](#55-mode-profiles)). Edit th
             │ package job queue ─▶ pacman · paru/yay · apt-get · flatpak (one at a time)      │
             └───────────────▲──────────────────▲──────────────────▲───────────────▲──────────┘
                             │                  │                  │               │
-        neontv-compositor        neontv-sound        neontv-store        neontvctl
-        (grid, channel, window,  (sound: cues,       (store: the         scripts
-         compositor, session,     music, visualiser)  Homebrew Store,
-         telemetry)                                   a Slint app)
+        neontv-compositor        neontv-sound        neontv-store · neontv-settings     neontvctl
+        (grid, channel, window,  (sound: cues,       neontv-files · neontv-polkit       scripts
+         compositor, session,     music, visualiser)  (store, settings, files, polkit:
+         telemetry)                                   Slint apps)
+
+ neontv-session starts neontvd and the compositor (which autostarts the rest) and restarts neontvd if it dies.
 ```
 
 Every component is a separate process that talks to the others only through `neontvd`. A crash in one component never takes down the configuration engine or the others, and any component can be restarted on its own.
@@ -78,14 +83,19 @@ Every component is a separate process that talks to the others only through `neo
 | `neontv-telemetry` | lib | CPU, core, memory, GPU, temperature, network, disk and per-process sampling from `/proc` and `/sys`; bounded histories. |
 | `neontv-compositor` | lib + `neontv-compositor` | The smithay-based Wayland compositor: protocols, textured shell rendering, input, gamepads, hotkeys, telemetry, autostart, IPC provider; udev, winit and headless backends. |
 | `neontv-sound` | lib + `neontv-sound` | The sound service: interface cues, background music, the visualiser feed (rodio). |
+| `neontv-ui` | lib | Shared Slint pieces for the channel apps: theme palette, buttons, fields, the bus bridge on the Slint event loop. |
 | `neontv-store` | lib + `neontv-store` | The Homebrew Store channel (Slint). |
+| `neontv-settings` | lib + `neontv-settings` | The Options channel (Slint): every setting, live ([13](#13-options-channel)). |
+| `neontv-files` | lib + `neontv-files` | The Storage channel (Slint): the file manager ([14](#14-storage-channel)). |
+| `neontv-polkit` | lib + `neontv-polkit` | The polkit authentication agent and its password prompt ([15.3](#153-administrator-prompts-polkit)). |
+| `neontv-session` | bin `neontv-session` | The session launcher ([15.1](#151-the-session-launcher)). |
 | `neontvctl` | bin | Command-line control. |
 
 **Zero-restart rule.** A configuration change becomes a list of leaf-level `config.changed` events. Every component applies changes from those events. `neontvd` applies its own settings live too: log level, socket path (it re-binds and existing connections survive), file watching, IPC limits, package backends.
 
 ## 3. Building and running
 
-Requirements: Rust 1.89 or newer (1.95 for `neontv-store`, which uses Slint 1.19) and a C compiler. The compositor also needs the development files of libudev, libinput, libseat, gbm, libdrm, xkbcommon, wayland and pixman, and the sound service those of ALSA:
+Requirements: Rust 1.89 or newer (1.95 for the Slint apps: `neontv-store`, `neontv-settings`, `neontv-files`, `neontv-polkit` and their `neontv-ui`) and a C compiler. The compositor also needs the development files of libudev, libinput, libseat, gbm, libdrm, xkbcommon, wayland and pixman, and the sound service those of ALSA:
 
 ```bash
 sudo pacman -S --needed libinput seatd mesa libxkbcommon wayland pixman alsa-lib fontconfig inter-font   # Arch
@@ -97,10 +107,12 @@ Running on hardware needs an EGL/GLES driver (Mesa or vendor) and seatd or login
 ```bash
 cargo build --release          # or: make
 cargo test --workspace         # or: make test
-sudo make install PREFIX=/usr  # installs neontvd, neontv-compositor, neontv-sound, neontv-store, neontvctl, the sample config, the built-in packs and DOCS.md
+sudo make install PREFIX=/usr  # every binary, the wayland-sessions entry, the sample config, the built-in packs and DOCS.md
 ```
 
-Run the daemon (normally the session launcher does this):
+On Arch, `packaging/arch/PKGBUILD` builds a `neontv-git` package ([15.4](#154-packaging)). To log in to NeonTV, pick **NeonTV** in your display manager or run `neontv-session` from a TTY ([15](#15-session-login-and-packaging)).
+
+Run the daemon on its own (normally the session launcher does this):
 
 ```bash
 neontvd                         # uses $XDG_CONFIG_HOME/neontv/neontv.toml
@@ -115,7 +127,8 @@ neontvd --print-socket
 | `NEONTV_LOG` / `RUST_LOG` | Start-up log filter, beats `general.log_level`. |
 | `NEONTV_FAKE_STEP` | Seconds between steps of the test `fake` package backend. |
 | `NEONTV_SOUND_SILENT` | Same as `neontv-sound --silent`: resolve and report cues without opening an audio device. |
-| `SLINT_BACKEND` | Slint's renderer for the Store: `winit-software` forces software rendering (no GPU, or a compositor without dmabuf). |
+| `SLINT_BACKEND` | Slint's renderer for the channel apps and the password prompt: `winit-software` forces software rendering (no GPU, or a compositor without dmabuf). |
+| `NEONTV_POLKIT_HELPER` | Path of polkit's `polkit-agent-helper-1`, when it is not in a standard place (also used by the tests). |
 
 Processes started through `process.spawn` get `NEONTV_SOCKET` pointing at the running daemon.
 
@@ -131,7 +144,7 @@ Processes started through `process.spawn` get `NEONTV_SOCKET` pointing at the ru
 | `winit` | A window inside an existing Wayland or X11 desktop, for development | `neontv-compositor --backend winit` |
 | `headless` | Software rendering into memory, for tests, CI and screenshots; input is driven over IPC | `neontv-compositor --backend headless --size 1920x1080` |
 
-`--backend auto` (the default) picks winit when `WAYLAND_DISPLAY` or `DISPLAY` is set and udev otherwise. Other flags: `--socket-name` (Wayland socket name), `--ipc-socket`, `--no-ipc`, `--config` (used until neontvd answers), and `--exec CMD` (repeatable) to start programs once ready.
+In a real session `neontv-session` starts it ([15.1](#151-the-session-launcher)). `--backend auto` (the default) picks winit when `WAYLAND_DISPLAY` or `DISPLAY` is set and udev otherwise. Other flags: `--socket-name` (Wayland socket name), `--ipc-socket`, `--no-ipc`, `--config` (used until neontvd answers), and `--exec CMD` (repeatable) to start programs once ready.
 
 Programs the compositor starts (`--exec`, a channel's `exec`, hotkeys calling `process.spawn`) get `WAYLAND_DISPLAY`, `NEONTV_SOCKET`, `session.env`, and `DISPLAY` when X11 support is running. **X11 applications** run through [xwayland-satellite](https://github.com/Supreeeme/xwayland-satellite) when it is installed (`session.xwayland = "auto"`, the default).
 
@@ -144,6 +157,8 @@ A window is routed when it first commits, once its `app_id` and title are known.
 3. a pinned channel with the same `app_id` (`foot` goes to the Terminal channel);
 4. an existing channel of the same app (`channels.group_by_app`);
 5. otherwise a new channel in a free slot (`channels.new_window_slot`, `channels.remember_slots`, up to `channels.max_pages` pages).
+
+Before all of these, windows whose `app_id` matches `windows.prompt_apps` (by default `org.neontv.Polkit`, the password prompt) become **system prompts**: they take no channel, show centred above everything (grid, channels, bars) at their own size with the rest of the screen dimmed, and hold the keyboard and pointer until they close. The shell's own clicks and hotkeys pause meanwhile (virtual-terminal switching still works).
 
 With `channels.auto_assign_windows = false`, or when every slot is taken, the window floats over the focused channel. A channel created for a window disappears with its last window; pinned channels stay.
 
@@ -176,9 +191,18 @@ In focus mode, keyboard and pointer go to the channel's windows. The back button
 
 ### 4.5 Protocols
 
-Supported: xdg-shell (toplevels and popups), xdg-decoration, wlr-layer-shell (bars, notification daemons and launchers, with exclusive keyboard focus), wl_shm, linux-dmabuf (winit and udev backends), viewporter, wl_data_device and primary selection (clipboard, drag and drop), wl_output and xdg-output.
+| Area | Protocols |
+|---|---|
+| Windows | xdg-shell (toplevels; popups with grabs, so menus close on outside clicks), xdg-decoration, xdg-activation (apps raising themselves: their channel opens with the window on top), the foreign toplevel list (task switchers) |
+| Shell clients | wlr-layer-shell (bars, notification daemons, launchers; exclusive keyboard focus) |
+| Buffers and scaling | wl_shm, linux-dmabuf (winit and udev backends), viewporter, fractional-scale |
+| Outputs | wl_output, xdg-output |
+| Clipboard | wl_data_device (drag and drop), primary selection, wlr data-control (clipboard managers) |
+| Input | cursor-shape, pointer constraints and relative pointer (games, emulators, remote desktops), keyboard-shortcuts-inhibit (the focused client gets every key, hotkeys included) |
+| Session | ext-session-lock ([4.12](#412-locking-and-idle)), ext-idle-notify, idle-inhibit |
+| Capture | wlr-screencopy for shm buffers ([4.13](#413-screen-capture)) |
 
-Not yet: popup grabs (popups do not close on outside clicks), more than one monitor on the udev backend (the first connected display is used; connector changes trigger a re-scan), screencopy, session lock, relative pointer and pointer constraints.
+Not yet: screencopy into dmabufs, ext-image-copy-capture, tablets, extended (side-by-side) screen layouts ([4.11](#411-screens)).
 
 ### 4.6 Shell visuals
 
@@ -186,7 +210,7 @@ The shell is drawn from the asset engine (`neontv-assets`): every frame, glow, i
 
 | Element | Source |
 |---|---|
-| Background | The pack's `[background]` (image, or a sprite sheet animated at its `fps × theme.background.speed`) behind everything; `theme.background.kind = "color"` uses `theme.background.color`, `"image"` uses `theme.background.image` with `fit`. Drifting particles (`[background.particles]`) while the grid is shown and `theme.background.animate` is on, at up to 30 fps. |
+| Background | The pack's `[background]` (image, a sprite sheet animated at its `fps × theme.background.speed`, or a GLSL shader) behind everything; `theme.background.kind = "color"` uses `theme.background.color`, `"image"` uses `theme.background.image` with `fit`, and `"shader"` runs `theme.background.shader` ([shaders](#shader-backgrounds)). Drifting particles (`[background.particles]`) while the grid is shown and `theme.background.animate` is on, at up to 30 fps. |
 | Tiles | A rounded panel in `surface`, the live preview inset inside the frame's rounded corners, or the channel's icon (or its `banner` image for `preview = "banner"`), then the frame: the pack's nine-slice `frame.image`/`hover_image`, or one drawn from `theme.frame.width`/`radius` in `tile_frame` (hover: `accent`). Hover adds the glow (`theme.frame.glow_radius`, `glow_intensity`) and cross-fades to the hover frame. Empty slots follow `grid.empty_slot`. |
 | Labels | Channel titles in `fonts.label` and `tile_label`, per `grid.labels` (`hover`, `always`, `never`) and `grid.label_position` (`inside` on a pill at the bottom of the tile, or `below`). |
 | Corner buttons | Round buttons with the icon from `grid.corner_buttons.*.icon` and the label beside them; a pack's `[buttons] options` / `storage` images replace them. Page arrows likewise (`page_prev`, `page_next`). |
@@ -217,7 +241,21 @@ With `cursor.gamepad.enabled`, the first pad whose name contains `cursor.gamepad
 
 ### 4.10 Autostart
 
-The compositor starts `session.autostart` programs once neontvd's configuration has arrived (or after 3 s without neontvd), each after its `delay_ms`, with the session environment. `restart` is `never`, `on_failure` (a non-zero exit) or `always`; a program that exits five times within a minute is given up on. Adding an entry starts it; removing one stops it (SIGTERM); and autostarted programs are stopped when the compositor exits, even on a crash. The default entry starts the sound service. `session.autostart` lists them with their state.
+The compositor starts `session.autostart` programs once neontvd's configuration has arrived (or after 3 s without neontvd), each after its `delay_ms`, with the session environment. `restart` is `never`, `on_failure` (a non-zero exit) or `always`; a program that exits five times within a minute is given up on. Adding an entry starts it; removing one stops it (SIGTERM); and autostarted programs are stopped when the compositor exits, even on a crash. The default entries start the sound service and the polkit agent ([15.3](#153-administrator-prompts-polkit)). `session.autostart` lists them with their state.
+
+### 4.11 Screens
+
+On the udev backend every connected display lights up, unless `display.outputs.<connector>.enabled` is off. The **primary** screen (`display.primary`, a connector name such as `HDMI-A-1`; empty: the first one found) carries the shell; every other screen mirrors it, scaled to fit with bars on the short sides. Each screen takes its mode (`preferred`, `WIDTHxHEIGHT` or `WIDTHxHEIGHT@HZ`, the closest refresh winning), `transform` and, on the primary, `scale` (0: `display.default_scale`) from `display.outputs.<connector>`. Changes apply live, and plugging or unplugging a display re-runs the setup. Clients see each screen as its own `wl_output`, so layer-shell bars and lock screens can use every screen. `auto_position`, `x` and `y` are kept for extended layouts, which are not implemented yet.
+
+### 4.12 Locking and idle
+
+Screen lockers that speak ext-session-lock (swaylock, gtklock, …) lock the session: from the moment a locker asks until it unlocks, only its surface shows and only it gets input, and the locker is told the session is locked once a frame without the session has been drawn. A second locker is refused while the first lives; if a locker crashes the screen stays locked and a new locker can take over. `session.locked` events report it, as does `compositor.state.locked`.
+
+The compositor tracks activity itself. With no input for `session.idle.dim_after_s` it dims the screen, after `blank_after_s` it blanks it, and after `suspend_after_s` it runs `systemctl suspend` (0 disables each; blanking after 10 minutes by default). Any input wakes it; a video player or game holding an idle inhibitor keeps it awake; `session.idle` events report changes. Idle clients (swayidle) get ext-idle-notify, so `swayidle -w timeout 300 swaylock` works as usual.
+
+### 4.13 Screen capture
+
+`compositor.screenshot {"path", "cursor"?}` saves a PNG of the primary screen on every backend, upright and with the shader background, by rendering the scene once more into an offscreen buffer. Clients capture with wlr-screencopy (grim, wf-recorder, OBS with wlrobs): whole screens or regions, `copy` (the next frame, at once) and `copy_with_damage` (waits for a change), into XRGB8888/ARGB8888 shm buffers, in the screen's buffer orientation as the protocol specifies.
 
 ## 5. Configuration engine
 
@@ -967,13 +1005,15 @@ Clients can publish their own topics with `events.emit`. Topics in the daemon's 
 
 | Topic | Data |
 |---|---|
-| `window.opened` | `window`, `app_id`, `title`, `channel`, `created_channel` |
+| `window.opened` | `window`, `app_id`, `title`, `channel` (null for system prompts), `created_channel`, or `prompt: true` |
 | `window.closed` | `window`, `channel`, `channel_removed` |
 | `channel.opened` | `channel`, `kind` |
 | `channel.closed` | `channel` |
 | `grid.page` | `page` |
 | `grid.hover` | `target` (`{kind: "tile", page, slot}`, `corner_left`, `page_next`, `back`, …), `channel` — the pointer or selection moved onto it |
 | `compositor.frame` | `fps`, `avg_ms`, `max_ms`, once a second while `telemetry.enabled` |
+| `session.locked` | `locked` — a locker locked or unlocked the session |
+| `session.idle` | `dimmed`, `blanked` — `session.idle` dimmed, blanked or woke the screen |
 | `telemetry.sample` | as `telemetry.get` (without histories), every sample while `telemetry.enabled` |
 
 The sound service publishes `sound.spectrum` (`bands`: 0–1 per band, `audio.visualizer.fps` times a second while the visualiser is leased).
@@ -984,7 +1024,7 @@ A component claims a namespace with `provider.register {"namespace": "grid"}`. C
 
 Reserved namespaces: `neontv`, `config`, `mode`, `events`, `provider`, `pkg`, `process`, `theme`, `icons`, `client`, `ipc`.
 
-`neontv-compositor` provides `grid`, `channel`, `window`, `compositor`, `session` and `telemetry`; `neontv-sound` provides `sound`; `neontv-store` provides `store` while it runs (see [7.5](#75-method-reference)). The default hotkeys and corner buttons call them.
+`neontv-compositor` provides `grid`, `channel`, `window`, `compositor`, `session` and `telemetry`; `neontv-sound` provides `sound`; and while they run, `neontv-store` provides `store`, `neontv-settings` `settings`, `neontv-files` `files` and the password prompt `polkit` (see [7.5](#75-method-reference)). The default hotkeys and corner buttons call them.
 
 ### 7.5 Method reference
 
@@ -1078,8 +1118,8 @@ A `Package` is `{id, backend, name, version, description, repo, installed, insta
 | `window.list` | – | windows with `id`, `app_id`, `title`, `channel`, `presentation`, `geometry` |
 | `window.close` | `id` (default: the focused window) | `true` (asks the client to close) |
 | `window.focus` | `id` | `true`; opens its channel with that window on top |
-| `compositor.state` | – | `backend`, `wayland_display`, `xwayland_display`, output size, counts, `ipc` |
-| `compositor.screenshot` | `path` | `path`, `width`, `height` (headless backend) |
+| `compositor.state` | – | `backend`, `wayland_display`, `xwayland_display`, output size, counts, `ipc`, `locked`, `shader` (`path` asked for, `active`, `error`) |
+| `compositor.screenshot` | `path`, `cursor` (default false) | `path`, `width`, `height` (answered after the next frame; every backend) |
 | `compositor.pointer` | `x`, `y` | synthetic pointer motion; returns position and hover |
 | `compositor.click` | `x`?, `y`?, `button`? | synthetic click |
 | `compositor.key` | `codes`: evdev key codes | synthetic key presses (pressed in order, released in reverse); returns `view`, `selection`, `mode` |
@@ -1109,6 +1149,34 @@ The synthetic input methods exist for automation and tests (the headless backend
 | `store.open` / `store.close` | `id` / – | opens or closes the details panel |
 | `store.install` / `store.remove` | `id` | as clicking the button: AUR packages show their PKGBUILD first, removal asks first |
 | `store.accept_review` | `id` | installs an AUR package after its PKGBUILD was shown |
+
+**Options** (provided by `neontv-settings` while it runs, see [13](#13-options-channel))
+
+| Method | Params | Result (all return the Options state) |
+|---|---|---|
+| `settings.state` | – | `connected`, `page`, `pages` (item ids per page), `item`, `status`, `rows: [{path, kind, value, modified}]`, `packs`, `modes`, `pairs` (System information) |
+| `settings.open` | `item` | opens an item (`display`, `theme`, …); `NOT_FOUND` for unknown ids |
+| `settings.back` | – | back to the item pages |
+| `settings.page` | `page` | shows an item page (0-based) |
+| `settings.set` | `path`, `value` | sets a key of the open item, applied live and saved (`NOT_FOUND` for keys not on it) |
+
+**Storage** (provided by `neontv-files` while it runs, see [14](#14-storage-channel))
+
+| Method | Params | Result (all return the Storage state) |
+|---|---|---|
+| `files.state` | – | `connected`, `cwd`, `in_trash`, `entries` (`name`, `kind`, `is_dir`, `size`; in the trash `name`, `original`), `visible`, `selected`, `clipboard`, `busy`, `dialog`, `status`, `drives` |
+| `files.go` | `path` (`~` expands; `trash:` for the trash) | opens a folder |
+| `files.select` | `names` | selects entries of the current folder |
+| `files.run` | `action`, `input`? | `back`, `up`, `select_all`, `open`, `copy`, `cut`, `paste`, `rename` (`input`: new name), `mkdir` (`input`: name), `delete`, `extract`, `restore`, `empty_trash`, `toggle_hidden`; confirmations are implied |
+
+**Password prompt** (provided by the `neontv-polkit prompt` window while it shows, see [15.3](#153-administrator-prompts-polkit))
+
+| Method | Params | Result |
+|---|---|---|
+| `polkit.state` | – | `action`, `message`, `identities`, `identity`, `prompt`, `echo`, `ready`, `busy`, `error`, `info` |
+| `polkit.respond` | `text` | answers the waiting question (the password); the state |
+| `polkit.identity` | `name` | authenticates as another listed user; the state |
+| `polkit.cancel` | – | dismisses the prompt (the request is cancelled) |
 
 ## 8. Package engine (Homebrew Store)
 
@@ -1306,7 +1374,7 @@ page_next = "buttons/next.svg"
 back = "buttons/back.svg"
 
 [background]
-kind = "image"                   # color | image | sprite | shader (Phase 4; shows `image` until then)
+kind = "image"                   # color | image | sprite | shader (where shaders can't run, `image` shows)
 image = "backgrounds/grid.svg"   # cover-fitted to the output
 shader = "backgrounds/grid.frag"
 sprite = { sheet = "backgrounds/stars.png", frames = 24, fps = 12 }   # frames side by side
@@ -1342,7 +1410,18 @@ files = "music/files.ogg"
 
 **Buttons.** `[buttons]` images (`options`, `storage`, `page_prev`, `page_next`, `back`) replace the drawn corner buttons, page arrows and back button; they are fitted into the button's area and grow slightly on hover.
 
-**Shaders** (Phase 4) will be GLSL ES fragment shaders run by the compositor's GLES renderer, with the uniforms `u_time` (seconds), `u_resolution` (pixels), `u_pointer` (pixels), `u_speed` (`theme.background.speed`), `u_accent`, `u_background` and `u_text` (RGBA from the palette). Until then `kind = "shader"` shows `background.image`.
+<a id="shader-backgrounds"></a>**Shaders.** A shader background is a GLSL ES 1.00 fragment shader with an ordinary `void main()` that sets `gl_FragColor`; the compositor's GLES renderer runs it under the shell on every frame while it animates. NeonTV declares the inputs, so a shader declares nothing (declarations of these names are ignored, and a `#version` line is dropped):
+
+| Input | Type | Meaning |
+|---|---|---|
+| `v_coords` | `vec2` | position in the background, 0–1, top-left origin |
+| `u_resolution` | `vec2` | background size in pixels |
+| `u_time` | `float` | seconds since the compositor started; 0 when `theme.background.animate` is off |
+| `u_speed` | `float` | `theme.background.speed` |
+| `u_pointer` | `vec2` | pointer position in pixels, top-left origin |
+| `u_accent`, `u_background`, `u_text` | `vec4` | palette colours, RGBA 0–1 |
+
+The output is drawn opaque. Use one in a pack with `[background] kind = "shader"`, or anywhere with `theme.background.kind = "shader"` and `theme.background.shader` (relative paths are looked up in the active pack first: the built-in pack ships `backgrounds/aurora.frag`). The file is recompiled when it changes on disk (checked once a second), on theme swaps and on a new GPU context. Compile errors are logged with the shader's own line numbers and reported in `compositor.state.shader`; then, and on the pixman renderer, the background image (`theme.background.image`, or the pack's `image`) shows instead.
 
 **Validation.** Missing referenced files, a malformed `frame.slice`, a sprite without frames or an unknown `background.kind` are reported as `warnings` by `theme.list` and `theme.install`; the pack still loads and the missing pieces fall back (built-in palette values, drawn frames, the built-in sounds). A pack without a readable `theme.toml` or `theme.xml` is rejected, and `theme.set` refuses packs that are not installed.
 
@@ -1391,11 +1470,66 @@ The built-in `neon-default` pack provides every shell glyph and inherits `hicolo
 
 **Hot swap.** Rasterised icons are cached per pack, name, size and tint within `icons.cache_budget_mb`; changing `icons.*` flushes the cache and the shell redraws with the new pack. `neontvctl icon-pack install DIR|ARCHIVE [--activate]` installs into `$XDG_DATA_HOME/neontv/icons/`; copying a pack into a search path by hand works too.
 
-## 13. Roadmap
+## 13. Options channel
+
+`neontv-settings` is the Options channel (`app_id = "org.neontv.Settings"`), opened from its tile or the left corner button. Its home shows `settings_menu.pages`: pages of item tiles (1/2/3 by default) that flip with the arrow buttons (`settings_menu.wrap_pages` wraps around).
+
+| Item | What it edits |
+|---|---|
+| Display, Audio, Input, Gamepad, Pointer, Homebrew Store, Storage, Telemetry, Hotkeys, Sounds | every key under its sections: toggles, choice chips, sliders with steps and ranges, text fields, colours, and raw JSON for lists and maps |
+| Theme, Icons | the installed packs as cards (click to switch live), accent colour swatches (`theme.overrides.accent` and the tile glow), and the related keys |
+| Sounds | plays each cue to try it |
+| Modes | the six modes as cards; picking one switches live and saves `general.mode` |
+| System | the session, versions, backends and paths; save everything, reload the files, or leave the session |
+
+Rows come from `config.keys`, so every documented key is editable, with its description, allowed values and range. Every change applies at once and is saved to your `neontv.toml` (slider edits are coalesced); *Reset* returns a key to its default, and changed keys are marked. Changes made elsewhere (files, `neontvctl`, modes) show up immediately. `neontv-settings --item theme` opens an item directly. The `settings` namespace drives it ([7.5](#75-method-reference)).
+
+## 14. Storage channel
+
+`neontv-files` is the Storage channel (`app_id = "org.neontv.Files"`), opened from its tile or the right corner button, in `files.start_dir`.
+
+* **Places**: home, `files.bookmarks`, the trash, and removable drives — mounted ones from `/proc/mounts` under `/run/media`, `/media` and `/mnt`, unmounted ones from `lsblk`, which a click mounts with `udisksctl` (polkit may ask for a password, [15.3](#153-administrator-prompts-polkit)); `files.mount_removable` mounts new drives as they appear.
+* **Views**: a grid of icons from the icon pack or a list with sizes and dates (`files.view`), sorted by `files.sort_by` with natural number order, folders first (`files.directories_first`), hidden files with `files.show_hidden` (Ctrl+H); a filter box; the folder refreshes when it changes on disk.
+* **Selection**: click, Ctrl+click, Shift+click, Ctrl+A.
+* **Actions**: open (folders open, files go to `files.open_with` by MIME glob or `xdg-open`), copy, cut and paste with progress in the background (Ctrl+C/X/V; names never clash: `name (2).ext`), rename (F2), new folder, delete (Delete; to the freedesktop trash with `files.use_trash`, asking first with `files.confirm_delete`), extract archives (zip, tar, tar.gz/bz2/xz/zst, and 7z, rar or iso through `bsdtar`; next to the archive or into a folder per `files.extract_to`; entries escaping the target are skipped).
+* **Trash**: lists what was deleted and from where, restores items to their original place, and empties it.
+
+The `files` namespace drives it ([7.5](#75-method-reference)).
+
+## 15. Session, login and packaging
+
+### 15.1 The session launcher
+
+`neontv-session` starts a NeonTV session from a display manager or a TTY:
+
+1. Without a D-Bus session bus it re-runs itself under `dbus-run-session` (`--no-dbus` skips this).
+2. It sets the session environment where you have not: `XDG_SESSION_TYPE=wayland`, `XDG_CURRENT_DESKTOP=NeonTV`, `XDG_SESSION_DESKTOP`/`DESKTOP_SESSION=neontv`, and the toolkit hints (`MOZ_ENABLE_WAYLAND`, `QT_QPA_PLATFORM`, `GDK_BACKEND`, `SDL_VIDEODRIVER`, `CLUTTER_BACKEND`, `ELECTRON_OZONE_PLATFORM_HINT`, `_JAVA_AWT_WM_NONREPARENTING`), and points `NEONTV_SOCKET` at the runtime directory.
+3. It starts `neontvd`, waits for it to answer, then starts `neontv-compositor` with the arguments after `--` (by default the udev backend); the compositor autostarts the rest ([4.10](#410-autostart)).
+4. Once the compositor reports its display, `WAYLAND_DISPLAY`, `DISPLAY`, `NEONTV_SOCKET` and the session variables go to D-Bus and systemd activation (`dbus-update-activation-environment --systemd`), so portals and activated services find the session.
+5. If `neontvd` dies it is started again (up to five times a minute) and the compositor reconnects; when the compositor exits the session ends with its status. SIGTERM, SIGINT or SIGHUP stop everything in order.
+
+Everything goes to `$XDG_STATE_HOME/neontv/session.log` (`--log FILE`; the previous log is kept as `session.log.old`). Binaries are looked up next to `neontv-session` first, then on `PATH`.
+
+### 15.2 Display managers
+
+`make install` installs `share/wayland-sessions/neontv.desktop`, so GDM, SDDM, LightDM, greetd (tuigreet) and ly list **NeonTV**; it runs `neontv-session`. From a TTY, run `neontv-session` directly (seatd or logind provides the seat).
+
+### 15.3 Administrator prompts (polkit)
+
+`neontv-polkit` is a polkit authentication agent, started by the default `session.autostart`. It registers with polkitd for the login session (`XDG_SESSION_ID`, or logind's session for the process) and registers again whenever polkitd restarts. Idle, it loads no UI.
+
+When a program needs an administrator (`pkexec`, the Store installing packages, Storage mounting a drive, …) the agent starts polkit's `polkit-agent-helper-1` for the PAM conversation and a small password window, `neontv-polkit prompt` (`app_id = "org.neontv.Polkit"`), which the compositor shows as a system prompt ([4.2](#42-windows-and-channels)). It shows what is being authorised and the action id, lets you pick which allowed user answers (from `unix-user` and `unix-group` identities, you first), and relays every PAM question, message and error. A wrong password asks again; Cancel or Escape refuses, as does polkitd cancelling the request. Requests are handled one at a time. Without polkit or a system bus the agent exits quietly.
+
+### 15.4 Packaging
+
+`packaging/arch/PKGBUILD` builds `neontv-git` from the latest commit: `cargo build --release`, the unit tests in `check()`, then `make install` into the package with the licence. Optional dependencies add AUR helpers (paru, yay), Flatpak, `pacman-contrib`, polkit, udisks2, xdg-utils, foot, xwayland-satellite, PulseAudio/PipeWire capture for the visualiser, Inter and libarchive. Other distributions can use `make install PREFIX=/usr DESTDIR=…`.
+
+## 16. Roadmap
 
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Core daemon, IPC, hot-reloading configuration, mode profiles, package engine (pacman, AUR via paru/yay, apt, Flatpak), `neontvctl` | **done** |
 | 2 | Wayland compositor (smithay; udev/DRM, winit and headless backends), channel grid with live previews, window routing, focus mode and overlays, hotkey engine, layer-shell, dmabuf, X11 apps through xwayland-satellite | **done** |
 | 3 | Asset engine (resvg, tiny-skia, cosmic-text) with theme and icon packs, pack install and live swapping; textured grid with labels, clock, frames, glows, icons, particles and the theme pointer; Bare Bones console; telemetry (System Monitor tile and dashboard, Advanced/Expert overlays); sound service with cues, music and the audio visualiser; gamepad pointer; session autostart; Homebrew Store channel (Slint) | **done** |
-| 4 | Options channel (pages 1/2/3), Storage channel (file manager), GLSL shader backgrounds, polkit agent, session launcher, `PKGBUILD`, `wayland-sessions` entry, multiple monitors, session lock, screencopy, popup grabs | next |
+| 4 | Options channel (pages 1/2/3), Storage channel (file manager), GLSL shader backgrounds, polkit agent with system prompts, session launcher, `PKGBUILD`, `wayland-sessions` entry, several screens (mirrored), session lock and idle handling, screencopy, popup grabs and more protocols | **done** |
+| Later | Extended (side-by-side) screen layouts, dmabuf screencopy and ext-image-copy-capture, an on-screen keyboard for gamepad-only use, tablets | ideas |
