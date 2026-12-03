@@ -1307,9 +1307,71 @@ section! {
 
 choice! {
     pub enum AccelProfile {
+        /// A constant factor (the speed setting).
         Flat,
+        /// libinput's speed-dependent acceleration.
         #[default]
         Adaptive,
+        /// NeonTV's curve (`accel_curve`): a factor for each hand speed.
+        Custom,
+    }
+}
+
+choice! {
+    pub enum ClickMethod {
+        /// The device's default.
+        #[default]
+        Default,
+        /// The bottom of the pad is split into left, middle and right buttons.
+        ButtonAreas,
+        /// The number of fingers decides: one left, two right, three middle.
+        Clickfinger,
+    }
+}
+
+choice! {
+    pub enum TapButtons {
+        /// One, two, three fingers: left, right, middle.
+        #[default]
+        LeftRightMiddle,
+        /// One, two, three fingers: left, middle, right.
+        LeftMiddleRight,
+    }
+}
+
+section! {
+    /// Actions for a swipe in each direction.
+    pub struct SwipeActions {
+        /// Swipe left.
+        pub left: String,
+        /// Swipe right.
+        pub right: String,
+        /// Swipe up.
+        pub up: String,
+        /// Swipe down.
+        pub down: String,
+    }
+}
+
+section! {
+    pub struct Gestures {
+        /// Touchpad swipes and pinches with three or more fingers belong to the shell; fewer go to the application under the pointer.
+        #[default = true]
+        pub enabled: bool,
+        /// How far fingers must travel (logical pixels) before a swipe counts.
+        #[default = 60.0]
+        pub threshold: f64,
+        /// Three-finger swipes (gamepad action names: `page_next`, `home`, `back`, `keyboard`, `mode_cycle`, `call:<method>`, …; empty: nothing). Swiping left reveals the next page.
+        #[default(SwipeActions { left: "page_next".into(), right: "page_prev".into(), up: "home".into(), down: String::new() })]
+        pub swipe3: SwipeActions,
+        /// Four-finger swipes.
+        #[default(SwipeActions { left: "page_next".into(), right: "page_prev".into(), up: "keyboard".into(), down: String::new() })]
+        pub swipe4: SwipeActions,
+        /// Pinching three or more fingers together.
+        #[default = "home"]
+        pub pinch_in: String,
+        /// Spreading three or more fingers apart.
+        pub pinch_out: String,
     }
 }
 
@@ -1326,6 +1388,11 @@ section! {
         /// Scroll distance multiplier.
         #[default = 1.0]
         pub scroll_factor: f64,
+        /// The `custom` acceleration curve: points of (hand speed in device units per millisecond, factor), straight lines between them.
+        #[default(vec![[0.0, 1.0], [0.5, 1.2], [1.5, 2.0], [4.0, 3.0]])]
+        pub accel_curve: Vec<[f64; 2]>,
+        /// Press left and right together for a middle click.
+        pub middle_emulation: bool,
     }
 }
 
@@ -1346,13 +1413,31 @@ section! {
         /// Reverse scroll direction.
         #[default = true]
         pub natural_scroll: bool,
-        /// Ignore the touchpad while typing.
+        /// Ignore the touchpad while typing (palm rejection while you type; libinput also ignores palms on its own).
         #[default = true]
         pub disable_while_typing: bool,
         /// Scroll method.
         pub scroll_method: ScrollMethod,
         /// Pointer speed (-1 to 1).
         pub speed: f64,
+        /// Acceleration profile (`custom` uses `input.pointer.accel_curve`).
+        pub accel_profile: AccelProfile,
+        /// Which buttons one-, two- and three-finger taps press.
+        pub tap_buttons: TapButtons,
+        /// Tap, then hold and move, to drag.
+        #[default = true]
+        pub tap_and_drag: bool,
+        /// Lifting the finger briefly does not end a tap-and-drag.
+        pub drag_lock: bool,
+        /// How a click on the pad picks its button.
+        pub click_method: ClickMethod,
+        /// Press left and right together for a middle click.
+        pub middle_emulation: bool,
+        /// Turn the touchpad off while a mouse is plugged in.
+        pub disable_with_mouse: bool,
+        /// Scroll distance multiplier.
+        #[default = 1.0]
+        pub scroll_factor: f64,
     }
 }
 
@@ -1376,6 +1461,8 @@ section! {
         pub touchpad: Touchpad,
         /// Touchscreen settings.
         pub touch: Touch,
+        /// Touchpad gestures.
+        pub gestures: Gestures,
     }
 }
 

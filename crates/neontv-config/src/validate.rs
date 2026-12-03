@@ -169,6 +169,15 @@ fn check(c: &Config) -> Checker {
     }
     k.range("keys.height", c.keys.height, 0.2, 0.6);
     k.range("remote.speed", c.remote.speed, 0.2, 5.0);
+    k.range("input.touchpad.scroll_factor", c.input.touchpad.scroll_factor, 0.05, 10.0);
+    k.range("input.gestures.threshold", c.input.gestures.threshold, 5.0, 1000.0);
+    let curve = &c.input.pointer.accel_curve;
+    if curve.is_empty()
+        || curve.iter().any(|[v, f]| !v.is_finite() || !f.is_finite() || *v < 0.0 || *f <= 0.0)
+        || curve.windows(2).any(|w| w[1][0] <= w[0][0])
+    {
+        k.fail("input.pointer.accel_curve", "needs points of increasing speed with positive factors");
+    }
     k.range("power.low_percent", f64::from(c.power.low_percent), 0.0, 100.0);
     k.range("power.critical_percent", f64::from(c.power.critical_percent), 0.0, 100.0);
     k.range("audio.volume_step", c.audio.volume_step, 0.01, 0.25);

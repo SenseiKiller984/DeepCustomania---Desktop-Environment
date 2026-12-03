@@ -160,6 +160,9 @@ pub struct Neon {
     /// The active keyboard layout, and one xkb switched to during the last key.
     pub kbd_layout: u32,
     pub pending_layout: Option<u32>,
+    /// A touchpad gesture in progress; the last relative motion's time.
+    pub gesture: Option<crate::gestures::Active>,
+    pub last_motion_usec: u64,
     /// A pointer press on the shell, waiting for its release or a hold.
     pub press: Option<crate::input::Press>,
     pub press_id: u64,
@@ -292,6 +295,8 @@ impl Neon {
             power: crate::power::Power::default(),
             kbd_layout: 0,
             pending_layout: None,
+            gesture: None,
+            last_motion_usec: 0,
             press: None,
             press_id: 0,
             ipc,

@@ -680,7 +680,7 @@ layout_osd = true
 
 # Mouse settings.
 [input.pointer]
-# libinput acceleration profile. One of: flat, adaptive.
+# libinput acceleration profile. One of: flat, adaptive, custom.
 accel_profile = "adaptive"
 # Pointer speed (-1 to 1).
 speed = 0.0
@@ -690,6 +690,28 @@ natural_scroll = false
 left_handed = false
 # Scroll distance multiplier.
 scroll_factor = 1.0
+# The `custom` acceleration curve: points of (hand speed in device units per millisecond, factor),
+# straight lines between them.
+accel_curve = [
+    [
+    0.0,
+    1.0,
+],
+    [
+    0.5,
+    1.2,
+],
+    [
+    1.5,
+    2.0,
+],
+    [
+    4.0,
+    3.0,
+],
+]
+# Press left and right together for a middle click.
+middle_emulation = false
 
 # Touchpad settings.
 [input.touchpad]
@@ -697,12 +719,31 @@ scroll_factor = 1.0
 tap_to_click = true
 # Reverse scroll direction.
 natural_scroll = true
-# Ignore the touchpad while typing.
+# Ignore the touchpad while typing (palm rejection while you type; libinput also ignores palms on
+# its own).
 disable_while_typing = true
 # Scroll method. One of: two_finger, edge, none.
 scroll_method = "two_finger"
 # Pointer speed (-1 to 1).
 speed = 0.0
+# Acceleration profile (`custom` uses `input.pointer.accel_curve`). One of: flat, adaptive,
+# custom.
+accel_profile = "adaptive"
+# Which buttons one-, two- and three-finger taps press. One of: left_right_middle,
+# left_middle_right.
+tap_buttons = "left_right_middle"
+# Tap, then hold and move, to drag.
+tap_and_drag = true
+# Lifting the finger briefly does not end a tap-and-drag.
+drag_lock = false
+# How a click on the pad picks its button. One of: default, button_areas, clickfinger.
+click_method = "default"
+# Press left and right together for a middle click.
+middle_emulation = false
+# Turn the touchpad off while a mouse is plugged in.
+disable_with_mouse = false
+# Scroll distance multiplier.
+scroll_factor = 1.0
 
 # Touchscreen settings.
 [input.touch]
@@ -710,6 +751,41 @@ speed = 0.0
 enabled = true
 # Output the touchscreen maps to; empty picks the built-in panel.
 output = ""
+
+# Touchpad gestures.
+[input.gestures]
+# Touchpad swipes and pinches with three or more fingers belong to the shell; fewer go to the
+# application under the pointer.
+enabled = true
+# How far fingers must travel (logical pixels) before a swipe counts.
+threshold = 60.0
+# Pinching three or more fingers together.
+pinch_in = "home"
+# Spreading three or more fingers apart.
+pinch_out = ""
+
+# Three-finger swipes (gamepad action names: `page_next`, `home`, `back`, `keyboard`,
+# `mode_cycle`, `call:<method>`, …; empty: nothing). Swiping left reveals the next page.
+[input.gestures.swipe3]
+# Swipe left.
+left = "page_next"
+# Swipe right.
+right = "page_prev"
+# Swipe up.
+up = "home"
+# Swipe down.
+down = ""
+
+# Four-finger swipes.
+[input.gestures.swipe4]
+# Swipe left.
+left = "page_next"
+# Swipe right.
+right = "page_prev"
+# Swipe up.
+up = "keyboard"
+# Swipe down.
+down = ""
 
 # Key bindings. Every binding invokes an IPC method.
 [hotkeys]

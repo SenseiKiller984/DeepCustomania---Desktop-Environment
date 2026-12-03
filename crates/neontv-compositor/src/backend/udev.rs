@@ -52,6 +52,8 @@ struct OutputSurface {
 pub struct UdevData {
     pub session: LibSeatSession,
     libinput: Libinput,
+    /// Input devices, so setting changes reach them live.
+    input_devices: Vec<libinput::Device>,
     node: DrmNode,
     drm: DrmDevice,
     gbm: GbmDevice<DrmDeviceFd>,
@@ -110,29 +112,61 @@ fn wanted(info: &connector::Info, cfg: &neontv_config::schema::Display, name: &s
 
 /// Apply `input.*` to a libinput device.
 fn configure_device(dev: &mut libinput::Device, cfg: &neontv_config::Config) {
-    use neontv_config::schema::{AccelProfile, ScrollMethod};
+    use neontv_config::schema::{AccelProfile, ClickMethod, ScrollMethod, TapButtons};
+    // The custom curve is applied by the compositor on flat, unscaled motion.
+    let accel = |dev: &mut libinput::Device, profile: AccelProfile, speed: f64| {
+        let (p, s) = match profile {
+            AccelProfile::Flat => (libinput::AccelProfile::Flat, speed),
+            AccelProfile::Adaptive => (libinput::AccelProfile::Adaptive, speed),
+            AccelProfile::Custom => (libinput::AccelProfile::Flat, 0.0),
+        };
+        let _ = dev.config_accel_set_profile(p);
+        let _ = dev.config_accel_set_speed(s);
+    };
     let is_touchpad = dev.config_tap_finger_count() > 0;
     if is_touchpad {
         let t = &cfg.input.touchpad;
         let _ = dev.config_tap_set_enabled(t.tap_to_click);
+        let _ = dev.config_tap_set_button_map(match t.tap_buttons {
+            TapButtons::LeftRightMiddle => libinput::TapButtonMap::LeftRightMiddle,
+            TapButtons::LeftMiddleRight => libinput::TapButtonMap::LeftMiddleRight,
+        });
+        let _ = dev.config_tap_set_drag_enabled(t.tap_and_drag);
+        let _ = dev.config_tap_set_drag_lock_enabled(t.drag_lock);
         let _ = dev.config_scroll_set_natural_scroll_enabled(t.natural_scroll);
         let _ = dev.config_dwt_set_enabled(t.disable_while_typing);
-        let _ = dev.config_accel_set_speed(t.speed);
+        let _ = dev.config_middle_emulation_set_enabled(t.middle_emulation);
+        accel(dev, t.accel_profile, t.speed);
         let method = match t.scroll_method {
             ScrollMethod::TwoFinger => libinput::ScrollMethod::TwoFinger,
             ScrollMethod::Edge => libinput::ScrollMethod::Edge,
             ScrollMethod::None => libinput::ScrollMethod::NoScroll,
         };
         let _ = dev.config_scroll_set_method(method);
+        match t.click_method {
+            ClickMethod::Default => {
+                if let Some(m) = dev.config_click_default_method() {
+                    let _ = dev.config_click_set_method(m);
+                }
+            }
+            ClickMethod::ButtonAreas => {
+                let _ = dev.config_click_set_method(libinput::ClickMethod::ButtonAreas);
+            }
+            ClickMethod::Clickfinger => {
+                let _ = dev.config_click_set_method(libinput::ClickMethod::Clickfinger);
+            }
+        }
+        let mode = if t.disable_with_mouse {
+            libinput::SendEventsMode::DISABLED_ON_EXTERNAL_MOUSE
+        } else {
+            libinput::SendEventsMode::ENABLED
+        };
+        let _ = dev.config_send_events_set_mode(mode);
     } else {
         let p = &cfg.input.pointer;
         let _ = dev.config_scroll_set_natural_scroll_enabled(p.natural_scroll);
-        let _ = dev.config_accel_set_speed(p.speed);
-        let profile = match p.accel_profile {
-            AccelProfile::Flat => libinput::AccelProfile::Flat,
-            AccelProfile::Adaptive => libinput::AccelProfile::Adaptive,
-        };
-        let _ = dev.config_accel_set_profile(profile);
+        let _ = dev.config_middle_emulation_set_enabled(p.middle_emulation);
+        accel(dev, p.accel_profile, p.speed);
     }
     let _ = dev.config_left_handed_set(cfg.input.pointer.left_handed);
 }
@@ -182,8 +216,19 @@ pub fn init(neon: &mut Neon, handle: &LoopHandle<'static, Neon>) -> anyhow::Resu
     let input_backend = LibinputInputBackend::new(libinput_ctx.clone());
     handle
         .insert_source(input_backend, |mut event, _, neon: &mut Neon| {
-            if let InputEvent::DeviceAdded { device } = &mut event {
-                configure_device(device, &neon.cfg);
+            match &mut event {
+                InputEvent::DeviceAdded { device } => {
+                    configure_device(device, &neon.cfg);
+                    if let Backend::Udev(u) = &mut neon.backend {
+                        u.input_devices.push(device.clone());
+                    }
+                }
+                InputEvent::DeviceRemoved { device } => {
+                    if let Backend::Udev(u) = &mut neon.backend {
+                        u.input_devices.retain(|d| d != &*device);
+                    }
+                }
+                _ => {}
             }
             neon.process_input_event(event);
         })
@@ -192,6 +237,7 @@ pub fn init(neon: &mut Neon, handle: &LoopHandle<'static, Neon>) -> anyhow::Resu
     neon.backend = Backend::Udev(Box::new(UdevData {
         session,
         libinput: libinput_ctx,
+        input_devices: Vec::new(),
         node,
         drm,
         gbm,
@@ -466,6 +512,13 @@ fn render(neon: &mut Neon) {
 }
 
 impl UdevData {
+    /// Apply `input.*` to every device again (after a settings change).
+    pub fn reconfigure_input(&mut self, cfg: &neontv_config::Config) {
+        for d in &mut self.input_devices {
+            configure_device(d, cfg);
+        }
+    }
+
     /// Open an input device through the session (non-blocking).
     pub fn open_input(&mut self, path: &std::path::Path) -> Option<std::os::fd::OwnedFd> {
         self.session.open(path, OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK).ok()

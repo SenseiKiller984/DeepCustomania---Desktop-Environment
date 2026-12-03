@@ -212,6 +212,10 @@ In focus mode, keyboard and pointer go to the channel's windows. The back button
 
 **Hotkeys** (`hotkeys.bindings`) are matched before anything reaches a window, with chords and per-mode bindings. The compositor runs the methods of its own namespaces (and `process.spawn`, so children inherit the session environment) and forwards everything else (`mode.set`, `config.reload`, …) to `neontvd`. Keyboard layout, options and repeat follow `input.keyboard` live. On the udev backend, libinput devices get the `input.pointer` and `input.touchpad` settings when they appear, and Ctrl+Alt+F1…F12 switch virtual terminals.
 
+**Pointer and touchpad.** On the udev backend every mouse and touchpad gets `input.pointer` / `input.touchpad` when it appears and again whenever they change: speed and acceleration profile (`flat`, `adaptive`, or `custom`: NeonTV's own curve, `input.pointer.accel_curve`, points of hand speed and factor with straight lines between, scaled by the speed setting), natural scrolling and a scroll factor each, left-handed buttons, middle-button emulation; for touchpads also tap to click with its button map, tap-and-drag and drag lock, the click method (button areas or clickfinger), scrolling (two-finger, edge, none), disable-while-typing (palm rejection while you type; libinput rejects palms on its own too) and turning the pad off while a mouse is plugged in.
+
+**Touchpad gestures.** Swipes and pinches with three or more fingers belong to the shell (`input.gestures`): when the fingers lift after travelling at least `threshold`, the direction picks an action — by default three fingers left/right flip pages (left reveals the next), up goes home; four fingers left/right flip pages too and up shows NeonKeys; a three-finger pinch goes home. Actions use the gamepad vocabulary ([4.9](#49-gamepads)) or `call:<method>`. Each recognised gesture is published as `input.gesture`. Two-finger pinches and swipes and hold gestures go to the application under the pointer (zwp_pointer_gestures_v1), so browsers and image viewers zoom. `compositor.gesture` plays one for scripts and tests.
+
 **Keyboard layouts.** `input.keyboard.layout` lists the layouts (`us,de`) and `variant` their variants (`,nodeadkeys`); the first is active at start. `$leader+space` (or `keyboard.next`, `keyboard.set`) switches, and so does any XKB switch key in `options` (`grp:alt_shift_toggle`, …): xkb switches and the compositor notices. Each switch is published (`keyboard.layout`), shown on screen (`layout_osd`), and the active layout's code sits at the top right of the grid while there are several (`show_layout`). NeonKeys follows the letters of the active layout when `keys.layout` is `auto`. The same `options` carry Caps Lock and Ctrl remaps (`ctrl:nocaps`, `caps:escape`, `ctrl:swapcaps`, …), the Compose key (`compose:ralt`) and Alt/Super swaps; `repeat_delay` and `repeat_rate` set key repeat. The Options channel's Keyboard item edits all of this graphically ([13](#13-options-channel)).
 
 ### 4.5 Protocols
@@ -764,20 +768,45 @@ Keyboard, mouse, touchpad and touch devices.
 | `input.keyboard.show_layout` | boolean | `true` | Show the active layout at the top right of the grid when there are several. |
 | `input.keyboard.layout_osd` | boolean | `true` | Show the new layout on screen when it changes. |
 | **`input.pointer`** | table | | Mouse settings. |
-| `input.pointer.accel_profile` | enum | `"adaptive"` | libinput acceleration profile. Values: `flat`, `adaptive`. |
+| `input.pointer.accel_profile` | enum | `"adaptive"` | libinput acceleration profile. Values: `flat` (A constant factor (the speed setting)), `adaptive` (libinput's speed-dependent acceleration), `custom` (NeonTV's curve (`accel_curve`): a factor for each hand speed). |
 | `input.pointer.speed` | float | `0.0` | Pointer speed (-1 to 1). Range -1–1. |
 | `input.pointer.natural_scroll` | boolean | `false` | Reverse scroll direction. |
 | `input.pointer.left_handed` | boolean | `false` | Swap primary and secondary buttons. |
 | `input.pointer.scroll_factor` | float | `1.0` | Scroll distance multiplier. |
+| `input.pointer.accel_curve` | array of array of float | `[[0.0,1.0],[0.5,1.2],[1.5,2.0],[4.0,3.0]]` | The `custom` acceleration curve: points of (hand speed in device units per millisecond, factor), straight lines between them. |
+| `input.pointer.middle_emulation` | boolean | `false` | Press left and right together for a middle click. |
 | **`input.touchpad`** | table | | Touchpad settings. |
 | `input.touchpad.tap_to_click` | boolean | `true` | Tap to click. |
 | `input.touchpad.natural_scroll` | boolean | `true` | Reverse scroll direction. |
-| `input.touchpad.disable_while_typing` | boolean | `true` | Ignore the touchpad while typing. |
+| `input.touchpad.disable_while_typing` | boolean | `true` | Ignore the touchpad while typing (palm rejection while you type; libinput also ignores palms on its own). |
 | `input.touchpad.scroll_method` | enum | `"two_finger"` | Scroll method. Values: `two_finger`, `edge`, `none`. |
 | `input.touchpad.speed` | float | `0.0` | Pointer speed (-1 to 1). Range -1–1. |
+| `input.touchpad.accel_profile` | enum | `"adaptive"` | Acceleration profile (`custom` uses `input.pointer.accel_curve`). Values: `flat` (A constant factor (the speed setting)), `adaptive` (libinput's speed-dependent acceleration), `custom` (NeonTV's curve (`accel_curve`): a factor for each hand speed). |
+| `input.touchpad.tap_buttons` | enum | `"left_right_middle"` | Which buttons one-, two- and three-finger taps press. Values: `left_right_middle` (One, two, three fingers: left, right, middle), `left_middle_right` (One, two, three fingers: left, middle, right). |
+| `input.touchpad.tap_and_drag` | boolean | `true` | Tap, then hold and move, to drag. |
+| `input.touchpad.drag_lock` | boolean | `false` | Lifting the finger briefly does not end a tap-and-drag. |
+| `input.touchpad.click_method` | enum | `"default"` | How a click on the pad picks its button. Values: `default` (The device's default), `button_areas` (The bottom of the pad is split into left, middle and right buttons), `clickfinger` (The number of fingers decides: one left, two right, three middle). |
+| `input.touchpad.middle_emulation` | boolean | `false` | Press left and right together for a middle click. |
+| `input.touchpad.disable_with_mouse` | boolean | `false` | Turn the touchpad off while a mouse is plugged in. |
+| `input.touchpad.scroll_factor` | float | `1.0` | Scroll distance multiplier. Range 0.05–10. |
 | **`input.touch`** | table | | Touchscreen settings. |
 | `input.touch.enabled` | boolean | `true` | Accept touchscreen input. |
 | `input.touch.output` | string | `""` | Output the touchscreen maps to; empty picks the built-in panel. |
+| **`input.gestures`** | table | | Touchpad gestures. |
+| `input.gestures.enabled` | boolean | `true` | Touchpad swipes and pinches with three or more fingers belong to the shell; fewer go to the application under the pointer. |
+| `input.gestures.threshold` | float | `60.0` | How far fingers must travel (logical pixels) before a swipe counts. Range 5–1000. |
+| **`input.gestures.swipe3`** | table | | Three-finger swipes (gamepad action names: `page_next`, `home`, `back`, `keyboard`, `mode_cycle`, `call:<method>`, …; empty: nothing). Swiping left reveals the next page. |
+| `input.gestures.swipe3.left` | string | `"page_next"` | Swipe left. |
+| `input.gestures.swipe3.right` | string | `"page_prev"` | Swipe right. |
+| `input.gestures.swipe3.up` | string | `"home"` | Swipe up. |
+| `input.gestures.swipe3.down` | string | `""` | Swipe down. |
+| **`input.gestures.swipe4`** | table | | Four-finger swipes. |
+| `input.gestures.swipe4.left` | string | `"page_next"` | Swipe left. |
+| `input.gestures.swipe4.right` | string | `"page_prev"` | Swipe right. |
+| `input.gestures.swipe4.up` | string | `"keyboard"` | Swipe up. |
+| `input.gestures.swipe4.down` | string | `""` | Swipe down. |
+| `input.gestures.pinch_in` | string | `"home"` | Pinching three or more fingers together. |
+| `input.gestures.pinch_out` | string | `""` | Spreading three or more fingers apart. |
 
 #### `[hotkeys]`
 
@@ -1210,6 +1239,7 @@ Clients can publish their own topics with `events.emit`. Topics in the daemon's 
 | `mixer.osd` | `kind` (`volume`, `mic`, `app`), `label`, `value`, `muted` — a key changed a level (the compositor shows it) |
 | `media.command` | `action`, `player`, `title`, `artist` |
 | `keyboard.layout` | `index`, `name`, `code` — the active keyboard layout changed |
+| `input.gesture` | `kind` (`swipe`, `pinch`), `fingers`, `direction`, `action` — a shell gesture was recognised |
 | `power.changed` | as `power.state` — the battery, the plug or the profile changed |
 | `power.lid` | `closed`, `action`, `docked` |
 | `power.action` | `action` — a power action ran |
@@ -1381,6 +1411,7 @@ The synthetic input methods exist for automation and tests (the headless backend
 | `mixer.move` | `stream`, `output` | plays an application on another output; the state |
 | `media.state` | – | `players: [{bus, name, status, title, artist, album}]`, `active` |
 | `media.play_pause` / `play` / `pause` / `next` / `previous` / `stop` | `player` (optional) | sends it to the player; `player`, `action` |
+| `compositor.gesture` | `kind` (`swipe`, `pinch`, `hold`), `fingers` (3), `dx`, `dy`, `scale`, `cancelled`, `steps` | plays a touchpad gesture; `view`, `page` |
 | `keyboard.state` | – | `active`, `layouts: [{name, code, variant}]`, `options`, `repeat_rate`, `repeat_delay`, `keys_letters` |
 | `keyboard.next` / `keyboard.set` | `delta` (default 1) / `index` | switches layout; the state |
 | `power.state` | – | `battery` (`percent`, `status`, `minutes` left or to full), `ac`, `profiles` (`active`, `available`), `lid_closed`, `lid_inhibited` |
@@ -1752,7 +1783,7 @@ The built-in `neon-default` pack provides every shell glyph and inherits `hicolo
 | NeonRemote | remotes BlueZ knows about: *Search* (powers the adapter and discovers for 40 s; press SYNC or 1 and 2 on the remote), *Pair* (pairs, trusts so it reconnects by itself, connects), *Forget*; each connected one with its player number and battery; *Calibrate pointer*; and the `remote.*` keys |
 | NeonKeys | the on-screen keyboard's keys |
 | Keyboard | the layouts in order, each with its name from the XKB registry: move, remove, pick a variant, search the registry to add one; then *Switch layouts with* (Super+Space, Alt+Shift, Ctrl+Shift, both Shifts, Caps Lock, Right Alt), *Caps Lock* (itself, Ctrl, Escape, swapped with Ctrl, Backspace, off), *Compose key* and *Alt and Super*, written as XKB options; a field to try it; and the other `input.keyboard.*` keys (repeat, Num Lock, indicator) |
-| Pointer & touchpad | `input.pointer`, `input.touchpad`, `input.touch` and the gestures |
+| Pointer & touchpad | `input.pointer` (speed, acceleration and its curve, scrolling, left-handed, middle emulation), `input.touchpad` (tapping, tap buttons, drag, click method, scrolling, disable while typing or with a mouse, acceleration), `input.touch` and `input.gestures` (what each swipe and pinch does) |
 | Audio | NeonMixer: the outputs and microphones as switches with their volume and mute, each application playing with its volume, mute and output; then the `audio.*` keys |
 | Power | the battery (charge, charging or not, time left, mains), the power profile as switches, and the `power.*` keys (lid actions, low and critical battery, profiles per plug) |
 | NeonAvatar | the profiles as cards (*New profile* adds one); the studio for the one picked: a large preview, its name and favourite colour, the parts — face, skin, hair, hair colour, eyes, eye colour, brows, nose, mouth, glasses, beard, blush, shirt, background — each a row of choices or swatches, applied and saved at once; *Surprise me*, *Use this profile*, *Delete profile*; and `profiles.*` |

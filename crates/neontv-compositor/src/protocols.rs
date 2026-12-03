@@ -70,6 +70,8 @@ pub struct Protocols {
     pub lock: Lock,
     pub idle_notifier: IdleNotifierState<Neon>,
     pub idle_inhibit: IdleInhibitManagerState,
+    /// Touchpad gestures for clients (zwp_pointer_gestures_v1).
+    pub pointer_gestures: smithay::wayland::pointer_gestures::PointerGesturesState,
     /// Surfaces asking the screen to stay on.
     pub inhibitors: HashSet<WlSurface>,
     pub idle: Idle,
@@ -101,6 +103,7 @@ impl Protocols {
             lock: Lock::default(),
             idle_notifier: IdleNotifierState::new(dh, loop_handle),
             idle_inhibit: IdleInhibitManagerState::new::<Neon>(dh),
+            pointer_gestures: smithay::wayland::pointer_gestures::PointerGesturesState::new::<Neon>(dh),
             inhibitors: HashSet::new(),
             idle: Idle { last_activity: Instant::now(), dimmed: false, blanked: false, suspended: false },
             activation: XdgActivationState::new::<Neon>(dh),
@@ -231,6 +234,7 @@ impl IdleInhibitHandler for Neon {
     }
 }
 delegate_idle_inhibit!(Neon);
+smithay::delegate_pointer_gestures!(Neon);
 
 impl Neon {
     /// Any input: the user is here.

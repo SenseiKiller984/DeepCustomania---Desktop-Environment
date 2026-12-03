@@ -8,6 +8,7 @@ pub mod boot;
 pub mod console;
 pub mod displays;
 pub mod gamepad;
+pub mod gestures;
 pub mod handlers;
 pub mod hotkeys;
 pub mod input;

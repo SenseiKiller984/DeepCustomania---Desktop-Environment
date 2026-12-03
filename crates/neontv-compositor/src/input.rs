@@ -54,7 +54,42 @@ impl Neon {
             }
             InputEvent::PointerMotion { event } => {
                 self.keys.last_input = crate::keys::InputKind::Pointer;
-                self.pointer_relative(event.delta(), event.delta_unaccel(), event.time());
+                // Touchpads are the devices with gestures.
+                let touchpad = event.device().has_capability(smithay::backend::input::DeviceCapability::Gesture);
+                let delta = self.accelerate(touchpad, event.delta(), event.delta_unaccel(), event.time());
+                self.pointer_relative(delta, event.delta_unaccel(), event.time());
+            }
+            InputEvent::GestureSwipeBegin { event } => {
+                use smithay::backend::input::GestureBeginEvent;
+                self.gesture_begin(crate::gestures::Kind::Swipe, event.fingers(), event.time_msec());
+            }
+            InputEvent::GestureSwipeUpdate { event } => {
+                use smithay::backend::input::GestureSwipeUpdateEvent;
+                self.gesture_update(event.delta(), 1.0, 0.0, event.time_msec());
+            }
+            InputEvent::GestureSwipeEnd { event } => {
+                use smithay::backend::input::GestureEndEvent;
+                self.gesture_end(event.cancelled(), event.time_msec());
+            }
+            InputEvent::GesturePinchBegin { event } => {
+                use smithay::backend::input::GestureBeginEvent;
+                self.gesture_begin(crate::gestures::Kind::Pinch, event.fingers(), event.time_msec());
+            }
+            InputEvent::GesturePinchUpdate { event } => {
+                use smithay::backend::input::GesturePinchUpdateEvent;
+                self.gesture_update(event.delta(), event.scale(), event.rotation(), event.time_msec());
+            }
+            InputEvent::GesturePinchEnd { event } => {
+                use smithay::backend::input::GestureEndEvent;
+                self.gesture_end(event.cancelled(), event.time_msec());
+            }
+            InputEvent::GestureHoldBegin { event } => {
+                use smithay::backend::input::GestureBeginEvent;
+                self.gesture_begin(crate::gestures::Kind::Hold, event.fingers(), event.time_msec());
+            }
+            InputEvent::GestureHoldEnd { event } => {
+                use smithay::backend::input::GestureEndEvent;
+                self.gesture_end(event.cancelled(), event.time_msec());
             }
             InputEvent::PointerMotionAbsolute { event } => {
                 self.keys.last_input = crate::keys::InputKind::Couch;
@@ -234,7 +269,12 @@ impl Neon {
             }
             return;
         }
-        let factor = self.cfg.input.pointer.scroll_factor;
+        // Touchpads scroll with fingers.
+        let factor = if source == AxisSource::Finger {
+            self.cfg.input.touchpad.scroll_factor
+        } else {
+            self.cfg.input.pointer.scroll_factor
+        };
         let mut frame = AxisFrame::new(event.time_msec()).source(source);
         if h != 0.0 {
             frame = frame.value(Axis::Horizontal, h * factor);

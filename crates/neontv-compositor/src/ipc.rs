@@ -271,6 +271,7 @@ impl Neon {
     pub fn apply_config(&mut self, cfg: Config) {
         let keyboard_changed = cfg.input.keyboard != self.cfg.input.keyboard;
         let display_changed = cfg.display != self.cfg.display;
+        let input_changed = cfg.input != self.cfg.input;
         self.cfg = cfg;
         self.cfg_value = serde_json::to_value(&self.cfg).expect("config serializes");
         let now = self.now();
@@ -288,6 +289,9 @@ impl Neon {
         }
         self.hotkeys = hotkeys;
         self.update_lid_inhibitor();
+        if input_changed && let crate::backend::Backend::Udev(u) = &mut self.backend {
+            u.reconfigure_input(&self.cfg);
+        }
         if keyboard_changed {
             let kb = self.cfg.input.keyboard.clone();
             let keyboard = self.seat.get_keyboard().expect("keyboard");
@@ -681,6 +685,59 @@ impl Neon {
                         )
                     }
                     Ok(_) => Err(RpcError::invalid_params("codes must list evdev key codes")),
+                    Err(e) => Err(e),
+                }
+            }
+            "compositor.gesture" => {
+                // A touchpad gesture, as if from libinput (in `steps` updates).
+                #[derive(Deserialize)]
+                #[serde(default)]
+                struct P {
+                    kind: String,
+                    fingers: u32,
+                    dx: f64,
+                    dy: f64,
+                    scale: f64,
+                    cancelled: bool,
+                    steps: u32,
+                }
+                impl Default for P {
+                    fn default() -> Self {
+                        Self {
+                            kind: "swipe".into(),
+                            fingers: 3,
+                            dx: 0.0,
+                            dy: 0.0,
+                            scale: 1.0,
+                            cancelled: false,
+                            steps: 5,
+                        }
+                    }
+                }
+                match params::<P>(p) {
+                    Ok(g) => {
+                        let kind = match g.kind.as_str() {
+                            "swipe" => Some(crate::gestures::Kind::Swipe),
+                            "pinch" => Some(crate::gestures::Kind::Pinch),
+                            "hold" => Some(crate::gestures::Kind::Hold),
+                            _ => None,
+                        };
+                        match kind {
+                            None => Err(RpcError::invalid_params("kind is swipe, pinch or hold")),
+                            Some(kind) => {
+                                let t = self.now() as u32;
+                                self.gesture_begin(kind, g.fingers.max(1), t);
+                                let n = g.steps.max(1);
+                                for i in 1..=n {
+                                    let f = f64::from(i) / f64::from(n);
+                                    let delta = (g.dx / f64::from(n), g.dy / f64::from(n)).into();
+                                    self.gesture_update(delta, 1.0 + (g.scale - 1.0) * f, 0.0, t + i);
+                                }
+                                self.gesture_end(g.cancelled, t + n + 1);
+                                Ok(json!({"view": self.grid.view(), "page": self.grid.page()}))
+                            }
+                        }
+                    }
                     Err(e) => Err(e),
                 }
             }
