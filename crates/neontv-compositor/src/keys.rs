@@ -113,7 +113,7 @@ fn chars(s: &str) -> Vec<(Key, f64)> {
 pub fn rows(layout: KeysLayout, symbols: bool) -> Vec<Vec<(Key, f64)>> {
     let (r1, r2, r3) = match (symbols, layout) {
         (true, _) => ("1234567890", "-/:;()$&@\"", "=+#%*_!?'"),
-        (false, KeysLayout::Qwerty) => ("qwertyuiop", "asdfghjkl", "zxcvbnm,."),
+        (false, KeysLayout::Qwerty | KeysLayout::Auto) => ("qwertyuiop", "asdfghjkl", "zxcvbnm,."),
         (false, KeysLayout::Qwertz) => ("qwertzuiop", "asdfghjklö", "yxcvbnm,."),
         (false, KeysLayout::Azerty) => ("azertyuiop", "qsdfghjklm", "wxcvbn,.'"),
     };
@@ -263,7 +263,7 @@ impl Neon {
                 self.keys.purpose,
                 Some(ContentPurpose::Digits | ContentPurpose::Number | ContentPurpose::Phone | ContentPurpose::Pin)
             );
-        Some((panel, layout_keys(panel, &rows(self.cfg.keys.layout, symbols))))
+        Some((panel, layout_keys(panel, &rows(self.keys_letters(), symbols))))
     }
 
     /// The panel area (pointer input there belongs to the keyboard).

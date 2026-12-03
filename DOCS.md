@@ -212,6 +212,8 @@ In focus mode, keyboard and pointer go to the channel's windows. The back button
 
 **Hotkeys** (`hotkeys.bindings`) are matched before anything reaches a window, with chords and per-mode bindings. The compositor runs the methods of its own namespaces (and `process.spawn`, so children inherit the session environment) and forwards everything else (`mode.set`, `config.reload`, …) to `neontvd`. Keyboard layout, options and repeat follow `input.keyboard` live. On the udev backend, libinput devices get the `input.pointer` and `input.touchpad` settings when they appear, and Ctrl+Alt+F1…F12 switch virtual terminals.
 
+**Keyboard layouts.** `input.keyboard.layout` lists the layouts (`us,de`) and `variant` their variants (`,nodeadkeys`); the first is active at start. `$leader+space` (or `keyboard.next`, `keyboard.set`) switches, and so does any XKB switch key in `options` (`grp:alt_shift_toggle`, …): xkb switches and the compositor notices. Each switch is published (`keyboard.layout`), shown on screen (`layout_osd`), and the active layout's code sits at the top right of the grid while there are several (`show_layout`). NeonKeys follows the letters of the active layout when `keys.layout` is `auto`. The same `options` carry Caps Lock and Ctrl remaps (`ctrl:nocaps`, `caps:escape`, `ctrl:swapcaps`, …), the Compose key (`compose:ralt`) and Alt/Super swaps; `repeat_delay` and `repeat_rate` set key repeat. The Options channel's Keyboard item edits all of this graphically ([13](#13-options-channel)).
+
 ### 4.5 Protocols
 
 | Area | Protocols |
@@ -751,14 +753,16 @@ Keyboard, mouse, touchpad and touch devices.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | **`input.keyboard`** | table | | Keyboard settings. |
-| `input.keyboard.layout` | string | `"us"` | XKB layout(s), comma separated. |
-| `input.keyboard.variant` | string | `""` | XKB variant(s). |
+| `input.keyboard.layout` | string | `"us"` | XKB layout(s), comma separated (`us,de`): the first is used at start; switch with `$leader+space`, `keyboard.next` or an XKB `grp:` option. |
+| `input.keyboard.variant` | string | `""` | XKB variant(s), one per layout, comma separated (`,nodeadkeys`). |
 | `input.keyboard.model` | string | `""` | XKB model. |
-| `input.keyboard.options` | string | `""` | XKB options, e.g. `caps:escape,grp:alt_shift_toggle`. |
+| `input.keyboard.options` | string | `""` | XKB options, e.g. `caps:escape,grp:alt_shift_toggle,compose:ralt` (Caps Lock and Ctrl remaps, layout switch keys, the Compose key). |
 | `input.keyboard.rules` | string | `""` | XKB rules file. |
 | `input.keyboard.repeat_rate` | integer | `25` | Key repeats per second. |
 | `input.keyboard.repeat_delay` | integer | `600` | Delay before repeat starts, in milliseconds. |
 | `input.keyboard.numlock` | boolean | `true` | Enable Num Lock at start-up. |
+| `input.keyboard.show_layout` | boolean | `true` | Show the active layout at the top right of the grid when there are several. |
+| `input.keyboard.layout_osd` | boolean | `true` | Show the new layout on screen when it changes. |
 | **`input.pointer`** | table | | Mouse settings. |
 | `input.pointer.accel_profile` | enum | `"adaptive"` | libinput acceleration profile. Values: `flat`, `adaptive`. |
 | `input.pointer.speed` | float | `0.0` | Pointer speed (-1 to 1). Range -1–1. |
@@ -962,7 +966,7 @@ Layout of the Options channel pages.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `settings_menu.pages` | array of array of string | *(see `config get --layer defaults`)* | Items on each Options page. Item ids: `display`, `avatar`, `power`, `remote`, `keys`, `audio`, `theme`, `icons`, `sounds`, `input`, `gamepad`, `hotkeys`, `cursor`, `store`, `files`, `telemetry`, `modes`, `system`. |
+| `settings_menu.pages` | array of array of string | *(see `config get --layer defaults`)* | Items on each Options page (up to six look best). Item ids: `display`, `keyboard`, `avatar`, `power`, `remote`, `keys`, `audio`, `theme`, `icons`, `sounds`, `input`, `gamepad`, `hotkeys`, `cursor`, `store`, `files`, `telemetry`, `modes`, `system`. |
 | `settings_menu.wrap_pages` | boolean | `true` | Paging past the last page wraps around. |
 | `settings_menu.show_page_numbers` | boolean | `true` | Show "page 1/3" style numbering. |
 
@@ -1014,7 +1018,7 @@ NeonKeys, the on-screen keyboard.
 |---|---|---|---|
 | `keys.enabled` | boolean | `true` | Offer the on-screen keyboard. |
 | `keys.auto_show` | enum | `"gamepad"` | When it appears by itself. Values: `always` (Whenever an application focuses a text field), `gamepad` (When a text field is focused and the last input came from a gamepad, remote, tablet or touch (no keyboard at hand)), `never` (Only when asked (hotkey, gamepad button, `keys.show`)). |
-| `keys.layout` | enum | `"qwerty"` | Letter arrangement (text goes to text-input applications exactly as shown; others get US key codes). Values: `qwerty`, `qwertz`, `azerty`. |
+| `keys.layout` | enum | `"auto"` | Letter arrangement (text goes to text-input applications exactly as shown; others get US key codes). Values: `qwerty`, `qwertz`, `azerty`, `auto` (Follow the active keyboard layout (German and Central European layouts are QWERTZ, French and Belgian AZERTY, the rest QWERTY)). |
 | `keys.height` | float | `0.38` | Height as a fraction of the screen (0.2–0.6). Range 0.2–0.6. |
 | `keys.resize_windows` | boolean | `true` | Shrink focused windows so the keyboard does not cover them. |
 
@@ -1205,6 +1209,7 @@ Clients can publish their own topics with `events.emit`. Topics in the daemon's 
 | `mixer.changed` | `output`, `volume`, `muted`, `input`, `mic_volume`, `mic_muted`, `streams` — from the sound service, after any change |
 | `mixer.osd` | `kind` (`volume`, `mic`, `app`), `label`, `value`, `muted` — a key changed a level (the compositor shows it) |
 | `media.command` | `action`, `player`, `title`, `artist` |
+| `keyboard.layout` | `index`, `name`, `code` — the active keyboard layout changed |
 | `power.changed` | as `power.state` — the battery, the plug or the profile changed |
 | `power.lid` | `closed`, `action`, `docked` |
 | `power.action` | `action` — a power action ran |
@@ -1220,7 +1225,7 @@ A component claims a namespace with `provider.register {"namespace": "grid"}`. C
 
 Reserved namespaces: `neontv`, `config`, `mode`, `events`, `provider`, `pkg`, `process`, `theme`, `icons`, `client`, `ipc`.
 
-`neontv-compositor` provides `grid`, `channel`, `window`, `compositor`, `session`, `telemetry`, `display`, `keys`, `remote`, `boot`, `picker` and `power`; `neontv-sound` provides `sound`, `mixer` and `media`; and while they run, `neontv-store` provides `store`, `neontv-settings` `settings`, `neontv-files` `files`, `neontv-board` `boardview` and the password prompt `polkit`. neontvd itself keeps the board (`board`) and the profiles (`profile`) (see [7.5](#75-method-reference)). The default hotkeys and corner buttons call them.
+`neontv-compositor` provides `grid`, `channel`, `window`, `compositor`, `session`, `telemetry`, `display`, `keys`, `remote`, `boot`, `picker`, `power` and `keyboard`; `neontv-sound` provides `sound`, `mixer` and `media`; and while they run, `neontv-store` provides `store`, `neontv-settings` `settings`, `neontv-files` `files`, `neontv-board` `boardview` and the password prompt `polkit`. neontvd itself keeps the board (`board`) and the profiles (`profile`) (see [7.5](#75-method-reference)). The default hotkeys and corner buttons call them.
 
 ### 7.5 Method reference
 
@@ -1376,6 +1381,8 @@ The synthetic input methods exist for automation and tests (the headless backend
 | `mixer.move` | `stream`, `output` | plays an application on another output; the state |
 | `media.state` | – | `players: [{bus, name, status, title, artist, album}]`, `active` |
 | `media.play_pause` / `play` / `pause` / `next` / `previous` / `stop` | `player` (optional) | sends it to the player; `player`, `action` |
+| `keyboard.state` | – | `active`, `layouts: [{name, code, variant}]`, `options`, `repeat_rate`, `repeat_delay`, `keys_letters` |
+| `keyboard.next` / `keyboard.set` | `delta` (default 1) / `index` | switches layout; the state |
 | `power.state` | – | `battery` (`percent`, `status`, `minutes` left or to full), `ac`, `profiles` (`active`, `available`), `lid_closed`, `lid_inhibited` |
 | `power.profile` | `profile` | switches the power profile |
 | `power.lid` | `closed` | as if the lid closed or opened (runs the lid action) |
@@ -1403,6 +1410,7 @@ The synthetic input methods exist for automation and tests (the headless backend
 | `settings.page` | `page` | shows an item page (0-based) |
 | `settings.set` | `path`, `value` | sets a key of the open item, applied live and saved (`NOT_FOUND` for keys not on it) |
 | `settings.screen` | `output`, and `key` + `value` (`layout`, `primary`, `mode`, `transform`, `scale`, `enabled`, `channel`) or `x` + `y` (move, snapping to the other screens' edges) | as the Display item's screen panel; the state includes `screens` and `screen` |
+| `settings.keyboard` | `action`: `select` / `remove` (`index`), `move` (`index`, `delta`), `search` (`query`), `add` (`code`), `variant` (`variant`, for the selected layout), `option` (`family`: `switch`, `caps`, `compose`, `altwin`; `value`) | as the Keyboard item's controls; the state includes `keyboard` (`layout`, `variant`, `options`, `selected`, `results`) |
 | `settings.mixer` | `action`: `default` (`kind`, `id`), `volume` (`target`, `value`), `mute` (`target`, `muted`), `move` (`stream`, `output`) | as the Audio item's controls; the state includes `mixer` (the summary) and `power` |
 | `settings.avatar` | `action`: `new` (`name` optional: "Player N"), `edit` (`id`), `part` (`part`), `set` (`value`, `part` optional), `random`, `name` (`name`), `color` (`value`: an accent index), `activate`, `delete` | as the NeonAvatar studio's buttons, on the profile being edited; the state includes `profiles` and `studio` |
 | `settings.remote` | `action`: `search`, `stop`, `pair`, `forget` (with `address`), `calibrate` | as the NeonRemote item's buttons; the state includes `bluetooth` (`adapter`, `discovering`, `remotes`, `error`, `busy`) and `remote_cards` |
@@ -1743,6 +1751,8 @@ The built-in `neon-default` pack provides every shell glyph and inherits `hicolo
 | Sounds | plays each cue to try it |
 | NeonRemote | remotes BlueZ knows about: *Search* (powers the adapter and discovers for 40 s; press SYNC or 1 and 2 on the remote), *Pair* (pairs, trusts so it reconnects by itself, connects), *Forget*; each connected one with its player number and battery; *Calibrate pointer*; and the `remote.*` keys |
 | NeonKeys | the on-screen keyboard's keys |
+| Keyboard | the layouts in order, each with its name from the XKB registry: move, remove, pick a variant, search the registry to add one; then *Switch layouts with* (Super+Space, Alt+Shift, Ctrl+Shift, both Shifts, Caps Lock, Right Alt), *Caps Lock* (itself, Ctrl, Escape, swapped with Ctrl, Backspace, off), *Compose key* and *Alt and Super*, written as XKB options; a field to try it; and the other `input.keyboard.*` keys (repeat, Num Lock, indicator) |
+| Pointer & touchpad | `input.pointer`, `input.touchpad`, `input.touch` and the gestures |
 | Audio | NeonMixer: the outputs and microphones as switches with their volume and mute, each application playing with its volume, mute and output; then the `audio.*` keys |
 | Power | the battery (charge, charging or not, time left, mains), the power profile as switches, and the `power.*` keys (lid actions, low and critical battery, profiles per plug) |
 | NeonAvatar | the profiles as cards (*New profile* adds one); the studio for the one picked: a large preview, its name and favourite colour, the parts — face, skin, hair, hair colour, eyes, eye colour, brows, nose, mouth, glasses, beard, blush, shirt, background — each a row of choices or swatches, applied and saved at once; *Surprise me*, *Use this profile*, *Delete profile*; and `profiles.*` |

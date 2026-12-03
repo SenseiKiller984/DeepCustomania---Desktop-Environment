@@ -28,6 +28,7 @@ pub const NAMESPACES: &[&str] = &[
     "boot",
     "picker",
     "power",
+    "keyboard",
 ];
 
 #[derive(Debug)]
@@ -301,6 +302,8 @@ impl Neon {
                 tracing::warn!("keyboard layout {:?}: {e:?}", kb.layout);
             }
             keyboard.change_repeat_info(kb.repeat_rate as i32, kb.repeat_delay as i32);
+            // A new keymap starts on its first layout.
+            self.kbd_layout = 0;
         }
         if display_changed {
             crate::backend::reconfigure(self);
@@ -714,6 +717,21 @@ impl Neon {
             "boot.state" => Ok(self.boot_state()),
             "picker.state" => Ok(self.profiles_json()),
             "power.state" => Ok(self.power_json()),
+            "keyboard.state" => Ok(self.keyboard_json()),
+            "keyboard.next" => {
+                let delta = p.get("delta").and_then(Value::as_i64).unwrap_or(1) as i32;
+                match self.next_keyboard_layout(delta) {
+                    Ok(()) => Ok(self.keyboard_json()),
+                    Err(e) => Err(RpcError::new(code::INVALID_PARAMS, e)),
+                }
+            }
+            "keyboard.set" => match p.get("index").and_then(Value::as_u64) {
+                None => Err(RpcError::invalid_params("`index` is required")),
+                Some(i) => match self.set_keyboard_layout(i as u32) {
+                    Ok(()) => Ok(self.keyboard_json()),
+                    Err(e) => Err(RpcError::new(code::INVALID_PARAMS, e)),
+                },
+            },
             "power.profile" => match p.get("profile").and_then(Value::as_str).filter(|s| !s.is_empty()) {
                 None => Err(RpcError::invalid_params("`profile` is required")),
                 Some(profile) => self

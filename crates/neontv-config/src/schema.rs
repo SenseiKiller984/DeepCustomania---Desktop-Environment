@@ -120,7 +120,9 @@ choice! {
 
 choice! {
     pub enum KeysLayout {
+        /// Follow the active keyboard layout (German and Central European layouts are QWERTZ, French and Belgian AZERTY, the rest QWERTY).
         #[default]
+        Auto,
         Qwerty,
         Qwertz,
         Azerty,
@@ -1274,14 +1276,14 @@ section! {
 
 section! {
     pub struct Keyboard {
-        /// XKB layout(s), comma separated.
+        /// XKB layout(s), comma separated (`us,de`): the first is used at start; switch with `$leader+space`, `keyboard.next` or an XKB `grp:` option.
         #[default = "us"]
         pub layout: String,
-        /// XKB variant(s).
+        /// XKB variant(s), one per layout, comma separated (`,nodeadkeys`).
         pub variant: String,
         /// XKB model.
         pub model: String,
-        /// XKB options, e.g. `caps:escape,grp:alt_shift_toggle`.
+        /// XKB options, e.g. `caps:escape,grp:alt_shift_toggle,compose:ralt` (Caps Lock and Ctrl remaps, layout switch keys, the Compose key).
         pub options: String,
         /// XKB rules file.
         pub rules: String,
@@ -1294,6 +1296,12 @@ section! {
         /// Enable Num Lock at start-up.
         #[default = true]
         pub numlock: bool,
+        /// Show the active layout at the top right of the grid when there are several.
+        #[default = true]
+        pub show_layout: bool,
+        /// Show the new layout on screen when it changes.
+        #[default = true]
+        pub layout_osd: bool,
     }
 }
 
@@ -1413,6 +1421,7 @@ fn default_bindings() -> BTreeMap<String, Binding> {
     add("$leader+O", bind("channel.open", json!({"channel": "settings"}), "Open Options"));
     add("$leader+E", bind("channel.open", json!({"channel": "files"}), "Open Storage"));
     add("$leader+Q", bind("window.close", Value::Null, "Close the focused window"));
+    add("$leader+space", bind("keyboard.next", Value::Null, "Next keyboard layout"));
     // Media keys (NeonMixer and MPRIS players).
     add("XF86AudioRaiseVolume", bind("mixer.volume", json!({"delta": "step", "osd": true}), "Volume up"));
     add("XF86AudioLowerVolume", bind("mixer.volume", json!({"delta": "-step", "osd": true}), "Volume down"));
@@ -1979,12 +1988,11 @@ section! {
 
 section! {
     pub struct SettingsMenu {
-        /// Items on each Options page. Item ids: `display`, `avatar`, `power`, `remote`, `keys`, `audio`, `theme`, `icons`, `sounds`, `input`, `gamepad`, `hotkeys`, `cursor`, `store`, `files`, `telemetry`, `modes`, `system`.
+        /// Items on each Options page (up to six look best). Item ids: `display`, `keyboard`, `avatar`, `power`, `remote`, `keys`, `audio`, `theme`, `icons`, `sounds`, `input`, `gamepad`, `hotkeys`, `cursor`, `store`, `files`, `telemetry`, `modes`, `system`.
         #[default(vec![
-            svec(&["display", "audio", "theme", "icons"]),
-            svec(&["input", "gamepad", "remote", "keys"]),
-            svec(&["avatar", "power", "hotkeys", "cursor"]),
-            svec(&["store", "files", "telemetry", "system"]),
+            svec(&["display", "audio", "keyboard", "input", "theme", "icons"]),
+            svec(&["avatar", "power", "remote", "keys", "gamepad", "hotkeys"]),
+            svec(&["cursor", "store", "files", "telemetry", "system"]),
         ])]
         pub pages: Vec<Vec<String>>,
         /// Paging past the last page wraps around.

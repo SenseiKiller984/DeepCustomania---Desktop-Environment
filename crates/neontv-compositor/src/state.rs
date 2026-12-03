@@ -157,6 +157,9 @@ pub struct Neon {
     pub osd: Option<(crate::osd::Osd, f64)>,
     /// NeonPower: battery, profiles, lid.
     pub power: crate::power::Power,
+    /// The active keyboard layout, and one xkb switched to during the last key.
+    pub kbd_layout: u32,
+    pub pending_layout: Option<u32>,
     /// A pointer press on the shell, waiting for its release or a hold.
     pub press: Option<crate::input::Press>,
     pub press_id: u64,
@@ -287,6 +290,8 @@ impl Neon {
             profiles: crate::profiles::Profiles::default(),
             osd: None,
             power: crate::power::Power::default(),
+            kbd_layout: 0,
+            pending_layout: None,
             press: None,
             press_id: 0,
             ipc,

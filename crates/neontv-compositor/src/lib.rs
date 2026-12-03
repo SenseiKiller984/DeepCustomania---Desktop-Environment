@@ -12,6 +12,7 @@ pub mod handlers;
 pub mod hotkeys;
 pub mod input;
 pub mod ipc;
+pub mod keyboard;
 pub mod keys;
 pub mod osd;
 pub mod outputs;

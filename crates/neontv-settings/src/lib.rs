@@ -10,12 +10,13 @@
 
 pub mod bluez;
 pub mod catalog;
+pub mod keyboard;
 pub mod screens;
 
 mod ui {
     slint::slint! {
         #[edition = "1.19"]
-        export { OptionsWindow, ItemTile, Row, PackCard, ModeCard, Pair, Palette, ScreenBox, Choice, RemoteCard, ProfileCard, PartChoice, MixDevice, MixStream } from "../ui/options.slint";
+        export { OptionsWindow, ItemTile, Row, PackCard, ModeCard, Pair, Palette, ScreenBox, Choice, RemoteCard, ProfileCard, PartChoice, MixDevice, MixStream, KbLayout, KbFamily } from "../ui/options.slint";
     }
 }
 
@@ -107,6 +108,13 @@ pub struct Options {
     mixer: Value,
     /// NeonPower: the compositor's `power.state`.
     power: Value,
+    /// Keyboard: the XKB registry (read once), the layout picked for its
+    /// variants, and the search for a layout to add.
+    kb_registry: Option<keyboard::Registry>,
+    kb_sel: usize,
+    kb_query: String,
+    /// The keyboard strings last sent, until neontvd's copy has them.
+    kb_pending: Option<(String, String, String)>,
 }
 
 impl std::fmt::Debug for Options {
@@ -153,6 +161,10 @@ pub fn main_with_args(args: Args) -> anyhow::Result<()> {
         studio_part: "face".into(),
         mixer: Value::Null,
         power: Value::Null,
+        kb_registry: None,
+        kb_sel: 0,
+        kb_query: String::new(),
+        kb_pending: None,
     });
     wire(&ui);
     with_app::<Options, _>(Options::refresh);
@@ -213,6 +225,21 @@ fn wire(ui: &OptionsWindow) {
             o.refresh();
         })
     };
+    let kb = |action: &'static str, params: Value| {
+        go(move |o| {
+            if let Err(e) = o.keyboard_action(action, &params) {
+                o.status = e;
+            }
+            o.refresh();
+        })
+    };
+    ui.on_kb_select(move |i| kb("select", json!({"index": i})));
+    ui.on_kb_move(move |i, d| kb("move", json!({"index": i, "delta": d})));
+    ui.on_kb_remove(move |i| kb("remove", json!({"index": i})));
+    ui.on_kb_variant(move |v| kb("variant", json!({"variant": v.as_str()})));
+    ui.on_kb_search(move |q| kb("search", json!({"query": q.as_str()})));
+    ui.on_kb_add(move |c| kb("add", json!({"code": c.as_str()})));
+    ui.on_kb_option(move |f, v| kb("option", json!({"family": f.as_str(), "value": v.as_str()})));
     ui.on_power_profile(|p| {
         go(|o| {
             let _ = o.calls.call("power.profile", json!({"profile": p.as_str()}), Pending::Power);
@@ -336,7 +363,19 @@ impl Options {
         };
         match tag {
             Pending::Config => {
-                if let Ok(cfg) = serde_json::from_value::<Config>(v.clone()) {
+                if let Ok(mut cfg) = serde_json::from_value::<Config>(v.clone()) {
+                    // Keyboard edits still on their way to neontvd win over
+                    // an older copy (several quick edits build on each other).
+                    if let Some((layout, variant, options)) = &self.kb_pending {
+                        let k = &mut cfg.input.keyboard;
+                        if (&k.layout, &k.variant, &k.options) == (layout, variant, options) {
+                            self.kb_pending = None;
+                        } else {
+                            k.layout.clone_from(layout);
+                            k.variant.clone_from(variant);
+                            k.options.clone_from(options);
+                        }
+                    }
                     self.cfg = cfg;
                     self.cfg_value = v;
                     self.apply_palette();
@@ -413,6 +452,9 @@ impl Options {
             }
             Extra::Power => {
                 let _ = self.calls.call("power.state", Value::Null, Pending::Power);
+            }
+            Extra::Keyboard => {
+                self.kb_reg();
             }
             Extra::Remotes => {
                 let _ = self.calls.call("remote.state", Value::Null, Pending::Remotes);
@@ -826,6 +868,7 @@ impl Options {
             Extra::Avatars => "avatars",
             Extra::Mixer => "mixer",
             Extra::Power => "power",
+            Extra::Keyboard => "keyboard",
         };
         ui.set_extra(extra.into());
         ui.set_packs(model(self.pack_cards()));
@@ -873,6 +916,9 @@ impl Options {
         }
         if item.extra == Extra::Mixer {
             self.mixer_to_ui(&ui);
+        }
+        if item.extra == Extra::Keyboard {
+            self.keyboard_to_ui(&ui);
         }
         if item.extra == Extra::Power {
             ui.set_power_info(self.power_info().into());
@@ -927,6 +973,13 @@ impl Options {
             "remote_cards": self.remote_cards().iter().map(|c| json!({"address": c.address.as_str(), "title": c.title.as_str(), "status": c.status.as_str()})).collect::<Vec<_>>(),
             "profiles": self.profile_list().iter().map(|p| json!({"id": p["id"], "name": p["name"], "active": p["id"] == self.profiles["active"]})).collect::<Vec<_>>(),
             "power": self.power,
+            "keyboard": {
+                "layout": self.cfg.input.keyboard.layout,
+                "variant": self.cfg.input.keyboard.variant,
+                "options": self.cfg.input.keyboard.options,
+                "selected": self.kb_sel,
+                "results": self.kb_results().iter().map(|(c, _)| c.clone()).collect::<Vec<_>>(),
+            },
             "mixer": if self.mixer.is_null() { Value::Null } else { self.mixer["summary"].clone() },
             "studio": self.studio_profile().map(|p| json!({"id": p["id"], "name": p["name"], "avatar": p["avatar"], "color": p["color"], "part": self.studio_part})),
         })
@@ -969,6 +1022,11 @@ impl Options {
                     return Err(RpcError::new(code::NOT_FOUND, format!("{path} is not on the open item")));
                 }
                 self.set(&path, value);
+            }
+            "settings.keyboard" => {
+                let action = params["action"].as_str().unwrap_or_default().to_owned();
+                self.keyboard_action(&action, params).map_err(RpcError::invalid_params)?;
+                self.refresh();
             }
             "settings.mixer" => {
                 let action = params["action"].as_str().unwrap_or_default().to_owned();
@@ -1101,6 +1159,162 @@ impl Options {
             _ => self.status = format!("no remote {address:?}"),
         }
         self.refresh();
+    }
+
+    fn kb_reg(&mut self) -> &keyboard::Registry {
+        self.kb_registry.get_or_insert_with(keyboard::Registry::load)
+    }
+
+    /// Layouts matching the search: (code, name).
+    fn kb_results(&self) -> Vec<(String, String)> {
+        let Some(reg) = &self.kb_registry else { return Vec::new() };
+        let have = keyboard::pairs(&self.cfg.input.keyboard.layout, &self.cfg.input.keyboard.variant);
+        reg.search(&self.kb_query, 12)
+            .into_iter()
+            .filter(|l| !have.iter().any(|(c, v)| *c == l.code && v.is_empty()))
+            .map(|l| (l.code.clone(), l.name.clone()))
+            .collect()
+    }
+
+    /// The Keyboard panel's controls (and `settings.keyboard`).
+    fn keyboard_action(&mut self, action: &str, p: &Value) -> Result<(), String> {
+        let k = self.cfg.input.keyboard.clone();
+        let mut pairs = keyboard::pairs(&k.layout, &k.variant);
+        let index = p["index"].as_u64().map(|i| i as usize);
+        let mut options = k.options.clone();
+        match action {
+            "select" => {
+                let i = index.ok_or("`index` is required")?;
+                if i >= pairs.len() {
+                    return Err(format!("no layout {i}"));
+                }
+                self.kb_sel = i;
+                return Ok(());
+            }
+            "search" => {
+                self.kb_query = p["query"].as_str().unwrap_or_default().to_owned();
+                self.kb_reg();
+                return Ok(());
+            }
+            "add" => {
+                let code = p["code"].as_str().unwrap_or_default();
+                if self.kb_reg().get(code).is_none() {
+                    return Err(format!("no layout {code:?}"));
+                }
+                if pairs.iter().any(|(c, v)| c == code && v.is_empty()) {
+                    return Err(format!("{code} is already there"));
+                }
+                pairs.push((code.to_owned(), String::new()));
+                self.kb_sel = pairs.len() - 1;
+                self.kb_query.clear();
+            }
+            "remove" => {
+                let i = index.ok_or("`index` is required")?;
+                if i >= pairs.len() || pairs.len() == 1 {
+                    return Err("the last layout stays".into());
+                }
+                pairs.remove(i);
+                self.kb_sel = self.kb_sel.min(pairs.len() - 1);
+            }
+            "move" => {
+                let i = index.ok_or("`index` is required")?;
+                let j = i as i64 + p["delta"].as_i64().unwrap_or(0);
+                if i >= pairs.len() || j < 0 || j as usize >= pairs.len() {
+                    return Err("cannot move it there".into());
+                }
+                pairs.swap(i, j as usize);
+                self.kb_sel = j as usize;
+            }
+            "variant" => {
+                let v = p["variant"].as_str().unwrap_or_default().to_owned();
+                let sel = self.kb_sel.min(pairs.len().saturating_sub(1));
+                let code = pairs.get(sel).map(|(c, _)| c.clone()).ok_or("no layout")?;
+                if !v.is_empty() && !self.kb_reg().get(&code).is_some_and(|l| l.variants.iter().any(|(x, _)| *x == v)) {
+                    return Err(format!("{code} has no variant {v:?}"));
+                }
+                pairs[sel].1 = v;
+            }
+            "option" => {
+                let family = p["family"].as_str().unwrap_or_default();
+                let value = p["value"].as_str().unwrap_or_default();
+                let fam = keyboard::FAMILIES
+                    .iter()
+                    .find(|(f, _, _)| *f == family)
+                    .ok_or(format!("no option family {family:?}"))?;
+                if !fam.2.iter().any(|(v, _)| *v == value) {
+                    return Err(format!("{value:?} is not a {family} choice"));
+                }
+                options = keyboard::set_option(&options, family, value);
+            }
+            _ => return Err("action is select, search, add, remove, move, variant or option".into()),
+        }
+        let (layout, variant) = keyboard::join(&pairs);
+        // Show it at once; neontvd confirms with config.changed.
+        self.cfg.input.keyboard.layout = layout.clone();
+        self.cfg.input.keyboard.variant = variant.clone();
+        self.cfg.input.keyboard.options = options.clone();
+        self.kb_pending = Some((layout.clone(), variant.clone(), options.clone()));
+        self.apply_keys(
+            vec![
+                ("input.keyboard.layout".into(), json!(layout)),
+                ("input.keyboard.variant".into(), json!(variant)),
+                ("input.keyboard.options".into(), json!(options)),
+            ],
+            "Keyboard",
+        );
+        Ok(())
+    }
+
+    fn keyboard_to_ui(&mut self, ui: &OptionsWindow) {
+        let k = self.cfg.input.keyboard.clone();
+        let pairs = keyboard::pairs(&k.layout, &k.variant);
+        let sel = self.kb_sel.min(pairs.len().saturating_sub(1));
+        let reg = self.kb_reg().clone();
+        let layouts: Vec<ui::KbLayout> = pairs
+            .iter()
+            .enumerate()
+            .map(|(i, (c, v))| ui::KbLayout {
+                index: i as i32,
+                name: reg.describe(c, v).into(),
+                code: c.to_uppercase().into(),
+                selected: i == sel,
+            })
+            .collect();
+        ui.set_kb_layouts(model(layouts));
+        let variants: Vec<ui::Choice> = pairs
+            .get(sel)
+            .and_then(|(c, v)| reg.get(c).map(|l| (l, v)))
+            .map(|(l, cur)| {
+                std::iter::once(("".to_owned(), "Standard".to_owned()))
+                    .chain(l.variants.iter().map(|(v, d)| (v.clone(), d.clone())))
+                    .map(|(v, d)| ui::Choice { current: v == *cur, value: v.into(), label: d.into() })
+                    .collect()
+            })
+            .unwrap_or_default();
+        ui.set_kb_variants(model(variants));
+        let results: Vec<ui::Choice> = self
+            .kb_results()
+            .into_iter()
+            .map(|(c, n)| ui::Choice { label: n.into(), value: c.into(), current: false })
+            .collect();
+        ui.set_kb_results(model(results));
+        let families: Vec<ui::KbFamily> = keyboard::FAMILIES
+            .iter()
+            .map(|(id, title, choices)| {
+                let cur = keyboard::option_value(&k.options, id);
+                ui::KbFamily {
+                    id: (*id).into(),
+                    title: (*title).into(),
+                    choices: model(
+                        choices
+                            .iter()
+                            .map(|(v, l)| ui::Choice { label: (*l).into(), value: (*v).into(), current: *v == cur })
+                            .collect(),
+                    ),
+                }
+            })
+            .collect();
+        ui.set_kb_families(model(families));
     }
 
     fn power_info(&self) -> String {

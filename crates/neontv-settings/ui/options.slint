@@ -79,6 +79,19 @@ export struct PartChoice {
     is-color: bool,
 }
 
+export struct KbLayout {
+    index: int,
+    name: string,
+    code: string,
+    selected: bool,
+}
+
+export struct KbFamily {
+    id: string,
+    title: string,
+    choices: [Choice],
+}
+
 export struct MixDevice {
     id: string,
     label: string,
@@ -247,6 +260,10 @@ export component OptionsWindow inherits Window {
     in property <[Choice]> screen-rotations;
     in property <[Choice]> screen-scales;
     in property <[RemoteCard]> remote-cards;
+    in property <[KbLayout]> kb-layouts;
+    in property <[Choice]> kb-variants;
+    in property <[Choice]> kb-results;
+    in property <[KbFamily]> kb-families;
     in property <string> power-info;
     in property <[Choice]> power-profiles;
     in property <bool> mix-available;
@@ -283,6 +300,13 @@ export component OptionsWindow inherits Window {
     callback move-screen(string, float, float);
     callback screen-set(string, string, string);
     callback identify();
+    callback kb-select(int);
+    callback kb-move(int, int);
+    callback kb-remove(int);
+    callback kb-variant(string);
+    callback kb-search(string);
+    callback kb-add(string);
+    callback kb-option(string, string);
     callback power-profile(string);
     callback mix-default(string, string);
     callback mix-volume(string, float);
@@ -642,6 +666,74 @@ export component OptionsWindow inherits Window {
                         placeholder: "empty: clock";
                         accepted(t) => { root.screen-set(root.screen-name, "channel", t); }
                     }
+                }
+            }
+
+            // Keyboard: layouts (with variants), switching, Caps Lock, Compose.
+            if root.extra == "keyboard": VerticalLayout {
+                spacing: 10px;
+                Text { text: "Layouts"; color: Palette.text; font-size: 18px; font-weight: 700; }
+                for l in root.kb-layouts: Rectangle {
+                    height: 48px;
+                    border-radius: 12px;
+                    background: l.selected ? Palette.accent.with-alpha(14%) : Palette.surface;
+                    border-width: l.selected ? 2px : 1px;
+                    border-color: l.selected ? Palette.accent : Palette.frame;
+                    TouchArea { mouse-cursor: pointer; clicked => { root.kb-select(l.index); } }
+                    Text { x: 16px; width: 64px; height: parent.height; vertical-alignment: center; text: l.code; color: Palette.accent-alt; font-family: Palette.mono-font; font-size: 14px; }
+                    Text { x: 84px; width: parent.width - 260px; height: parent.height; vertical-alignment: center; text: l.name; color: Palette.text; font-size: 15px; overflow: elide; }
+                    HorizontalLayout {
+                        x: parent.width - self.width - 10px;
+                        y: 7px;
+                        height: 34px;
+                        spacing: 6px;
+                        NeonButton { text: "▲"; width: 40px; enabled: l.index > 0; clicked => { root.kb-move(l.index, -1); } }
+                        NeonButton { text: "▼"; width: 40px; enabled: l.index < root.kb-layouts.length - 1; clicked => { root.kb-move(l.index, 1); } }
+                        NeonButton { text: "✕"; width: 40px; danger: true; enabled: root.kb-layouts.length > 1; clicked => { root.kb-remove(l.index); } }
+                    }
+                }
+                if root.kb-variants.length > 1: Text { text: "Variant"; color: Palette.text-dim; font-size: 13px; }
+                if root.kb-variants.length > 1: Flickable {
+                    height: 40px;
+                    content-width: varrow.preferred-width;
+                    varrow := HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        for v in root.kb-variants: Chip { text: v.label; active: v.current; clicked => { root.kb-variant(v.value); } }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    height: 36px;
+                    alignment: start;
+                    Text { text: "Add a layout"; color: Palette.text-dim; font-size: 13px; vertical-alignment: center; }
+                    Field { width: 300px; placeholder: "Search: German, fr, Japanese…"; edited(t) => { root.kb-search(t); } }
+                }
+                if root.kb-results.length > 0: Flickable {
+                    height: 40px;
+                    content-width: resrow.preferred-width;
+                    resrow := HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        for r in root.kb-results: Chip { text: "+ " + r.label; clicked => { root.kb-add(r.value); } }
+                    }
+                }
+                for f in root.kb-families: VerticalLayout {
+                    spacing: 6px;
+                    Text { text: f.title; color: Palette.text; font-size: 16px; font-weight: 700; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        height: 36px;
+                        for c in f.choices: Chip { text: c.label; active: c.current; clicked => { root.kb-option(f.id, c.value); } }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    height: 36px;
+                    alignment: start;
+                    Text { text: "Try it"; color: Palette.text-dim; font-size: 13px; vertical-alignment: center; }
+                    Field { width: 420px; placeholder: "Type here with the active layout"; }
                 }
             }
 

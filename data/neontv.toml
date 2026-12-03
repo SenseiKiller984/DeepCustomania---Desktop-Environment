@@ -655,13 +655,15 @@ west = "secondary_click"
 
 # Keyboard settings.
 [input.keyboard]
-# XKB layout(s), comma separated.
+# XKB layout(s), comma separated (`us,de`): the first is used at start; switch with
+# `$leader+space`, `keyboard.next` or an XKB `grp:` option.
 layout = "us"
-# XKB variant(s).
+# XKB variant(s), one per layout, comma separated (`,nodeadkeys`).
 variant = ""
 # XKB model.
 model = ""
-# XKB options, e.g. `caps:escape,grp:alt_shift_toggle`.
+# XKB options, e.g. `caps:escape,grp:alt_shift_toggle,compose:ralt` (Caps Lock and Ctrl remaps,
+# layout switch keys, the Compose key).
 options = ""
 # XKB rules file.
 rules = ""
@@ -671,6 +673,10 @@ repeat_rate = 25
 repeat_delay = 600
 # Enable Num Lock at start-up.
 numlock = true
+# Show the active layout at the top right of the grid when there are several.
+show_layout = true
+# Show the new layout on screen when it changes.
+layout_osd = true
 
 # Mouse settings.
 [input.pointer]
@@ -881,6 +887,13 @@ description = "Next mode"
 
 [hotkeys.bindings."$leader+grave".params]
 delta = 1
+
+[hotkeys.bindings."$leader+space"]
+call = "keyboard.next"
+repeat = false
+on_release = false
+modes = []
+description = "Next keyboard layout"
 
 [hotkeys.bindings.XF86AudioLowerVolume]
 call = "mixer.volume"
@@ -1425,29 +1438,28 @@ cursor_blink = true
 
 # Layout of the Options channel pages.
 [settings_menu]
-# Items on each Options page. Item ids: `display`, `avatar`, `power`, `remote`, `keys`, `audio`,
-# `theme`, `icons`, `sounds`, `input`, `gamepad`, `hotkeys`, `cursor`, `store`, `files`,
-# `telemetry`, `modes`, `system`.
+# Items on each Options page (up to six look best). Item ids: `display`, `keyboard`, `avatar`,
+# `power`, `remote`, `keys`, `audio`, `theme`, `icons`, `sounds`, `input`, `gamepad`, `hotkeys`,
+# `cursor`, `store`, `files`, `telemetry`, `modes`, `system`.
 pages = [
     [
     "display",
     "audio",
+    "keyboard",
+    "input",
     "theme",
     "icons",
 ],
     [
-    "input",
-    "gamepad",
-    "remote",
-    "keys",
-],
-    [
     "avatar",
     "power",
+    "remote",
+    "keys",
+    "gamepad",
     "hotkeys",
-    "cursor",
 ],
     [
+    "cursor",
     "store",
     "files",
     "telemetry",
@@ -1540,8 +1552,8 @@ enabled = true
 # When it appears by itself. One of: always, gamepad, never.
 auto_show = "gamepad"
 # Letter arrangement (text goes to text-input applications exactly as shown; others get US key
-# codes). One of: qwerty, qwertz, azerty.
-layout = "qwerty"
+# codes). One of: qwerty, qwertz, azerty, auto.
+layout = "auto"
 # Height as a fraction of the screen (0.2–0.6).
 height = 0.38
 # Shrink focused windows so the keyboard does not cover them.

@@ -19,6 +19,7 @@ pub enum Extra {
     Avatars,
     Mixer,
     Power,
+    Keyboard,
 }
 
 /// An Options item.
@@ -118,12 +119,21 @@ const ITEMS: &[Item] = &[
         extra: Extra::Sounds,
     },
     Item {
-        id: "input",
-        title: "Input",
+        id: "keyboard",
+        title: "Keyboard",
         glyph: "⌨",
-        hint: "Keyboard, pointer, touchpad",
+        hint: "Layouts, switching, Caps Lock, repeat",
+        prefixes: &["input.keyboard"],
+        exclude: &["input.keyboard.layout", "input.keyboard.variant", "input.keyboard.options"],
+        extra: Extra::Keyboard,
+    },
+    Item {
+        id: "input",
+        title: "Pointer & touchpad",
+        glyph: "☝",
+        hint: "Mouse, touchpad, gestures, touch screen",
         prefixes: &["input"],
-        exclude: &[],
+        exclude: &["input.keyboard"],
         extra: Extra::None,
     },
     Item {
@@ -328,8 +338,12 @@ fn decimals_for(step: f64) -> i32 {
 
 /// The rows of an item: every non-table key under its prefixes, except the
 /// excluded subtrees and keys inside lists or maps.
+/// Whether `path` is `prefix` or inside it (by whole path segments).
+pub fn under(path: &str, prefix: &str) -> bool {
+    path == prefix || path.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('.'))
+}
+
 pub fn rows(item: &Item, keys: &[Value], cfg: &Value) -> Vec<Row> {
-    let under = |path: &str, prefix: &str| path == prefix || path.starts_with(&format!("{prefix}."));
     let mut out = Vec::new();
     for k in keys {
         let path = k["path"].as_str().unwrap_or_default();
@@ -402,9 +416,11 @@ mod tests {
     #[test]
     fn default_pages() {
         let p = pages(&cfg());
-        assert_eq!(p.len(), 4);
-        assert_eq!(p[2].iter().map(|i| i.id).collect::<Vec<_>>(), ["avatar", "power", "hotkeys", "cursor"]);
-        assert_eq!(p[0].iter().map(|i| i.id).collect::<Vec<_>>(), ["display", "audio", "theme", "icons"]);
+        assert_eq!(p.len(), 3);
+        assert_eq!(
+            p[0].iter().map(|i| i.id).collect::<Vec<_>>(),
+            ["display", "audio", "keyboard", "input", "theme", "icons"]
+        );
         let custom = json!({"settings_menu": {"pages": [["modes", "nope"], []]}});
         let p = pages(&custom);
         assert_eq!(p.len(), 1);
@@ -419,7 +435,7 @@ mod tests {
             let rows = rows(it, &keys, &cfg);
             assert!(!rows.is_empty() || it.extra != Extra::None, "{} has nothing to edit", it.id);
             for r in &rows {
-                assert!(!it.exclude.iter().any(|e| r.path.starts_with(e)), "{} shows excluded {}", it.id, r.path);
+                assert!(!it.exclude.iter().any(|e| under(&r.path, e)), "{} shows excluded {}", it.id, r.path);
                 assert!(!r.modified, "{} differs from its default in the default config", r.path);
             }
         }

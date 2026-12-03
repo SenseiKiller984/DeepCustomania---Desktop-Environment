@@ -268,6 +268,8 @@ impl Neon {
         let serial = SERIAL_COUNTER.next_serial();
         let action = keyboard.input::<KeyAction, _>(self, keycode, state, serial, time, |neon, mods, handle| {
             let code = handle.raw_code();
+            // A `grp:` option may have switched layouts.
+            neon.pending_layout = Some(handle.xkb().lock().unwrap().active_layout().0);
             if state == KeyState::Released {
                 return if neon.suppressed_keys.remove(&code) {
                     FilterResult::Intercept(KeyAction::None)
@@ -361,6 +363,9 @@ impl Neon {
                 None => FilterResult::Forward,
             }
         });
+        if let Some(l) = self.pending_layout.take() {
+            self.check_layout(l);
+        }
         if let Some(a) = action {
             self.run_key_action(a);
         }

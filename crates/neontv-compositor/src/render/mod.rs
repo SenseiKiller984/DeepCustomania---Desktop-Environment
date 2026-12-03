@@ -1241,6 +1241,7 @@ where
     let boot_view = BootView::of(neon);
     let osd = neon.osd_now();
     let battery = neon.cfg.power.show_battery.then(|| neon.power.supply.battery.clone()).flatten();
+    let layout_badge = neon.layout_badge();
     let board_unread = if neon.cfg.board.badge { neon.board_unread } else { 0 };
     // NeonAvatar: the grid's chip and the picker's cards (avatar SVG, name).
     let card = |p: &serde_json::Value| {
@@ -1620,6 +1621,21 @@ where
             if let Some(t) = assets.text(&text, &f, "ui", scale, pal.text, None) {
                 let (tw, th) = sc.natural(&t);
                 sc.image_at("battery/text", &t, body.x - tw - 10.0, body.center().y - th / 2.0, 0.9 * ga);
+            }
+        }
+
+        // The keyboard layout, left of the battery.
+        if let Some(code) = &layout_badge
+            && !bare
+        {
+            let o = layout.output;
+            let f = sized(&cfg.fonts.ui, 1.15, Some(800));
+            if let Some(t) = assets.text(code, &f, "ui", scale, pal.text, None) {
+                let (tw, th) = sc.natural(&t);
+                let right = o.right() - o.w * 0.035 - if battery.is_some() { 150.0 } else { 0.0 };
+                let chip = Rect::new(right - tw - 20.0, o.y + o.h * 0.022 + 10.0, tw + 20.0, th + 8.0);
+                sc.outline("kbd/chip", chip, 1.5, faded(pal.accent_alt, 0.9 * ga).to_f32());
+                sc.image_at("kbd/text", &t, chip.x + 10.0, chip.y + 4.0, ga);
             }
         }
 
