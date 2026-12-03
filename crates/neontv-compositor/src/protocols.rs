@@ -82,6 +82,8 @@ pub struct Protocols {
     pub shortcuts: KeyboardShortcutsInhibitState,
     pub fractional: FractionalScaleManagerState,
     pub data_control: DataControlState,
+    /// ext-data-control (the standard successor of wlr-data-control).
+    pub ext_data_control: smithay::wayland::selection::ext_data_control::DataControlState,
     pub toplevels: ForeignToplevelListState,
     pub toplevel_handles: BTreeMap<WindowId, ForeignToplevelHandle>,
 }
@@ -113,6 +115,11 @@ impl Protocols {
             shortcuts: KeyboardShortcutsInhibitState::new::<Neon>(dh),
             fractional: FractionalScaleManagerState::new::<Neon>(dh),
             data_control: DataControlState::new::<Neon, _>(dh, Some(primary), |_| true),
+            ext_data_control: smithay::wayland::selection::ext_data_control::DataControlState::new::<Neon, _>(
+                dh,
+                Some(primary),
+                |_| true,
+            ),
             toplevels: ForeignToplevelListState::new::<Neon>(dh),
             toplevel_handles: BTreeMap::new(),
         }
@@ -401,6 +408,13 @@ impl DataControlHandler for Neon {
     }
 }
 delegate_data_control!(Neon);
+
+impl smithay::wayland::selection::ext_data_control::DataControlHandler for Neon {
+    fn data_control_state(&self) -> &smithay::wayland::selection::ext_data_control::DataControlState {
+        &self.protocols.ext_data_control
+    }
+}
+smithay::delegate_ext_data_control!(Neon);
 
 impl ForeignToplevelListHandler for Neon {
     fn foreign_toplevel_list_state(&mut self) -> &mut ForeignToplevelListState {

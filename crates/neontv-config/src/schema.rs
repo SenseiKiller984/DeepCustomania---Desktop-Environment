@@ -93,6 +93,8 @@ section! {
         pub board: Board,
         /// NeonPower: battery, power profiles and the lid.
         pub power: Power,
+        /// NeonClip: the clipboard outlives applications, with a history.
+        pub clipboard: ClipboardCfg,
         /// NeonAvatar: the people who use this NeonTV (profiles and their avatars live in neontvd's data, not here).
         pub profiles: ProfilesCfg,
         /// NeonRemote: IR-pointer remotes paired over Bluetooth (the kernel's hid-wiimote driver).
@@ -246,6 +248,26 @@ section! {
         /// Accelerometer units per g (driver dependent).
         #[default = 100.0]
         pub accel_g: f64,
+    }
+}
+
+section! {
+    pub struct ClipboardCfg {
+        /// Keep what was copied after the application closes: NeonTV reads every format and serves the clipboard itself.
+        #[default = true]
+        pub persist: bool,
+        /// Do the same for the primary selection (select to copy, middle-click to paste).
+        #[default = true]
+        pub primary: bool,
+        /// Copies kept in the history (`$leader+V`).
+        #[default = 30]
+        pub history: u32,
+        /// Largest copy kept, in MiB (bigger ones stay with their application).
+        #[default = 16]
+        pub max_mb: u32,
+        /// Leave selections a password manager marks as secret alone: never kept or listed.
+        #[default = true]
+        pub ignore_secrets: bool,
     }
 }
 
@@ -1509,6 +1531,7 @@ fn default_bindings() -> BTreeMap<String, Binding> {
     add("$leader+E", bind("channel.open", json!({"channel": "files"}), "Open Storage"));
     add("$leader+Q", bind("window.close", Value::Null, "Close the focused window"));
     add("$leader+space", bind("keyboard.next", Value::Null, "Next keyboard layout"));
+    add("$leader+V", bind("clipboard.show", Value::Null, "Clipboard history"));
     // Media keys (NeonMixer and MPRIS players).
     add("XF86AudioRaiseVolume", bind("mixer.volume", json!({"delta": "step", "osd": true}), "Volume up"));
     add("XF86AudioLowerVolume", bind("mixer.volume", json!({"delta": "-step", "osd": true}), "Volume down"));

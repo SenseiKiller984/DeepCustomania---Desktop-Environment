@@ -334,7 +334,30 @@ impl SeatHandler for Neon {
 delegate_seat!(Neon);
 
 impl SelectionHandler for Neon {
-    type SelectionUserData = ();
+    /// The NeonClip copy a selection NeonTV owns serves.
+    type SelectionUserData = u64;
+
+    fn new_selection(
+        &mut self,
+        ty: smithay::wayland::selection::SelectionTarget,
+        source: Option<smithay::wayland::selection::SelectionSource>,
+        _seat: Seat<Self>,
+    ) {
+        // smithay stores the new source after this returns: read it then.
+        let mimes = source.map(|s| s.mime_types());
+        self.loop_handle.insert_idle(move |neon| neon.selection_set(ty, mimes));
+    }
+
+    fn send_selection(
+        &mut self,
+        _ty: smithay::wayland::selection::SelectionTarget,
+        mime_type: String,
+        fd: std::os::fd::OwnedFd,
+        _seat: Seat<Self>,
+        user_data: &u64,
+    ) {
+        self.selection_send(&mime_type, fd, *user_data);
+    }
 }
 
 impl DataDeviceHandler for Neon {

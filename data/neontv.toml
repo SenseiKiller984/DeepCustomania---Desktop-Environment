@@ -954,6 +954,13 @@ description = "Previous mode"
 [hotkeys.bindings."$leader+Shift+grave".params]
 delta = -1
 
+[hotkeys.bindings."$leader+V"]
+call = "clipboard.show"
+repeat = false
+on_release = false
+modes = []
+description = "Clipboard history"
+
 [hotkeys.bindings."$leader+grave"]
 call = "mode.cycle"
 repeat = false
@@ -1693,6 +1700,20 @@ profile_on_battery = ""
 profile_on_ac = ""
 # Show the battery at the top right of the grid.
 show_battery = true
+
+# NeonClip: the clipboard outlives applications, with a history.
+[clipboard]
+# Keep what was copied after the application closes: NeonTV reads every format and serves the
+# clipboard itself.
+persist = true
+# Do the same for the primary selection (select to copy, middle-click to paste).
+primary = true
+# Copies kept in the history (`$leader+V`).
+history = 30
+# Largest copy kept, in MiB (bigger ones stay with their application).
+max_mb = 16
+# Leave selections a password manager marks as secret alone: never kept or listed.
+ignore_secrets = true
 
 # NeonAvatar: the people who use this NeonTV (profiles and their avatars live in neontvd's data,
 # not here).

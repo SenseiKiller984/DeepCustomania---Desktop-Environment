@@ -305,6 +305,12 @@ Every connected display lights up (headless: every `--size`), unless `display.ou
 
 The Options channel's Display item arranges screens graphically ([13](#13-options-channel)); `display.list` and `display.identify` are the IPC side.
 
+### 4.11a Clipboard (NeonClip)
+
+What you copy stays copied when the application closes. When a client sets the clipboard, NeonTV reads every format it offers (up to `clipboard.max_mb` in all; bigger copies stay with their application) and then serves the clipboard itself from that copy, as clipboard managers do — the application sees its copy cancelled, which is normal. `clipboard.primary` does the same for the primary selection (select to copy, middle-click to paste). Selections a password manager marks as secret (`x-kde-passwordManagerHint`) are left alone: never read, kept or listed (`clipboard.ignore_secrets`).
+
+Copies go into a history of `clipboard.history` entries (newest first; a repeated copy moves to the top; pinned copies stay). `$leader+V` opens **NeonClip** over everything: Up and Down (or the pointer) choose, Enter or A makes that copy the clipboard again, Delete removes it, P pins it, Escape closes. Scripts use `clipboard.*`; external clipboard tools (wl-clipboard, cliphist, …) use wlr-data-control or ext-data-control.
+
 ### 4.11b Power (NeonPower)
 
 The compositor reads the battery every 10 s (`/sys/class/power_supply`): its charge, whether it charges, time left or to full, and whether the computer is plugged in. It shows at the top right of the grid (`power.show_battery`), with ⚡ while charging. Falling below `power.low_percent` while discharging posts a notice to NeonBoard and shows it on screen; below `power.critical_percent` it posts another and runs `power.critical_action` (hibernate by default).
@@ -1092,6 +1098,18 @@ NeonPower: battery, power profiles and the lid.
 | `power.profile_on_ac` | string | `""` | Power profile to switch to when plugged in (empty: leave it). |
 | `power.show_battery` | boolean | `true` | Show the battery at the top right of the grid. |
 
+#### `[clipboard]`
+
+NeonClip: the clipboard outlives applications, with a history.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `clipboard.persist` | boolean | `true` | Keep what was copied after the application closes: NeonTV reads every format and serves the clipboard itself. |
+| `clipboard.primary` | boolean | `true` | Do the same for the primary selection (select to copy, middle-click to paste). |
+| `clipboard.history` | integer | `30` | Copies kept in the history (`$leader+V`). Range 1–500. |
+| `clipboard.max_mb` | integer | `16` | Largest copy kept, in MiB (bigger ones stay with their application). Range 1–1024. |
+| `clipboard.ignore_secrets` | boolean | `true` | Leave selections a password manager marks as secret alone: never kept or listed. |
+
 #### `[profiles]`
 
 NeonAvatar: the people who use this NeonTV (profiles and their avatars live in neontvd's data, not here).
@@ -1239,6 +1257,7 @@ Clients can publish their own topics with `events.emit`. Topics in the daemon's 
 | `mixer.osd` | `kind` (`volume`, `mic`, `app`), `label`, `value`, `muted` — a key changed a level (the compositor shows it) |
 | `media.command` | `action`, `player`, `title`, `artist` |
 | `keyboard.layout` | `index`, `name`, `code` — the active keyboard layout changed |
+| `clipboard.changed` | `id`, `kind`, `preview` — something new is on the clipboard |
 | `input.gesture` | `kind` (`swipe`, `pinch`), `fingers`, `direction`, `action` — a shell gesture was recognised |
 | `power.changed` | as `power.state` — the battery, the plug or the profile changed |
 | `power.lid` | `closed`, `action`, `docked` |
@@ -1255,7 +1274,7 @@ A component claims a namespace with `provider.register {"namespace": "grid"}`. C
 
 Reserved namespaces: `neontv`, `config`, `mode`, `events`, `provider`, `pkg`, `process`, `theme`, `icons`, `client`, `ipc`.
 
-`neontv-compositor` provides `grid`, `channel`, `window`, `compositor`, `session`, `telemetry`, `display`, `keys`, `remote`, `boot`, `picker`, `power` and `keyboard`; `neontv-sound` provides `sound`, `mixer` and `media`; and while they run, `neontv-store` provides `store`, `neontv-settings` `settings`, `neontv-files` `files`, `neontv-board` `boardview` and the password prompt `polkit`. neontvd itself keeps the board (`board`) and the profiles (`profile`) (see [7.5](#75-method-reference)). The default hotkeys and corner buttons call them.
+`neontv-compositor` provides `grid`, `channel`, `window`, `compositor`, `session`, `telemetry`, `display`, `keys`, `remote`, `boot`, `picker`, `power`, `keyboard` and `clipboard`; `neontv-sound` provides `sound`, `mixer` and `media`; and while they run, `neontv-store` provides `store`, `neontv-settings` `settings`, `neontv-files` `files`, `neontv-board` `boardview` and the password prompt `polkit`. neontvd itself keeps the board (`board`) and the profiles (`profile`) (see [7.5](#75-method-reference)). The default hotkeys and corner buttons call them.
 
 ### 7.5 Method reference
 
@@ -1412,6 +1431,13 @@ The synthetic input methods exist for automation and tests (the headless backend
 | `media.state` | – | `players: [{bus, name, status, title, artist, album}]`, `active` |
 | `media.play_pause` / `play` / `pause` / `next` / `previous` / `stop` | `player` (optional) | sends it to the player; `player`, `action` |
 | `compositor.gesture` | `kind` (`swipe`, `pinch`, `hold`), `fingers` (3), `dx`, `dy`, `scale`, `cancelled`, `steps` | plays a touchpad gesture; `view`, `page` |
+| `clipboard.list` | – | `persist`, `overlay`, `reading`, `primary` (its preview), `history: [{id, kind (text, image, files, other), preview, mimes, bytes, pinned}]` |
+| `clipboard.text` | `id` (default the newest) | `id`, `text`, `kind` |
+| `clipboard.set` | `text` | makes it the clipboard; `id` |
+| `clipboard.use` | `id` | makes an earlier copy the clipboard again |
+| `clipboard.pin` / `clipboard.delete` | `id`, `pinned` | the list |
+| `clipboard.clear` | – | forgets every unpinned copy |
+| `clipboard.show` / `clipboard.hide` | – | the NeonClip overlay |
 | `keyboard.state` | – | `active`, `layouts: [{name, code, variant}]`, `options`, `repeat_rate`, `repeat_delay`, `keys_letters` |
 | `keyboard.next` / `keyboard.set` | `delta` (default 1) / `index` | switches layout; the state |
 | `power.state` | – | `battery` (`percent`, `status`, `minutes` left or to full), `ac`, `profiles` (`active`, `available`), `lid_closed`, `lid_inhibited` |

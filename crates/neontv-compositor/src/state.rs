@@ -163,6 +163,8 @@ pub struct Neon {
     /// A touchpad gesture in progress; the last relative motion's time.
     pub gesture: Option<crate::gestures::Active>,
     pub last_motion_usec: u64,
+    /// NeonClip: copies that outlive their applications, and the overlay.
+    pub clipboard: crate::clipboard::Clipboard,
     /// A pointer press on the shell, waiting for its release or a hold.
     pub press: Option<crate::input::Press>,
     pub press_id: u64,
@@ -297,6 +299,7 @@ impl Neon {
             pending_layout: None,
             gesture: None,
             last_motion_usec: 0,
+            clipboard: crate::clipboard::Clipboard::default(),
             press: None,
             press_id: 0,
             ipc,

@@ -178,6 +178,8 @@ fn check(c: &Config) -> Checker {
     {
         k.fail("input.pointer.accel_curve", "needs points of increasing speed with positive factors");
     }
+    k.range("clipboard.history", f64::from(c.clipboard.history), 1.0, 500.0);
+    k.range("clipboard.max_mb", f64::from(c.clipboard.max_mb), 1.0, 1024.0);
     k.range("power.low_percent", f64::from(c.power.low_percent), 0.0, 100.0);
     k.range("power.critical_percent", f64::from(c.power.critical_percent), 0.0, 100.0);
     k.range("audio.volume_step", c.audio.volume_step, 0.01, 0.25);

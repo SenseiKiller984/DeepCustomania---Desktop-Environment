@@ -5,6 +5,7 @@ pub mod autostart;
 pub mod backend;
 pub mod board;
 pub mod boot;
+pub mod clipboard;
 pub mod console;
 pub mod displays;
 pub mod gamepad;

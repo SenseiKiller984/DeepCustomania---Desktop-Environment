@@ -319,6 +319,7 @@ pub fn needs_render(neon: &Neon) -> bool {
         || neon.screencopy.urgent()
         || neon.boot.active
         || neon.profiles.picker.is_some()
+        || neon.clipboard.overlay.is_some()
         // The on-screen display, until just after it fades.
         || neon.osd.as_ref().is_some_and(|(_, at)| now - at < crate::osd::SHOW_MS + 100.0)
     {
@@ -657,6 +658,66 @@ fn corner_badge<R>(
     if let Some(t) = assets.text(&text, &font, "ui", sc.scale, pal.text, None) {
         let (w, h) = sc.natural(&t);
         sc.image_at(&format!("{key}/badge-text"), &t, r.center().x - w / 2.0, r.center().y - h / 2.0, alpha);
+    }
+}
+
+/// NeonClip: the clipboard history.
+#[allow(clippy::too_many_arguments)]
+fn draw_clipboard<R>(
+    sc: &mut Scene<'_, R>,
+    assets: &mut AssetEngine,
+    cfg: &neontv_config::Config,
+    pal: &Palette,
+    area: Rect,
+    sel: usize,
+    rows: &[Rect],
+    items: &[(String, String, bool)],
+) where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Clone + Send + 'static,
+{
+    sc.rect("clip/dim", area, faded(pal.background, 0.88).to_f32());
+    let tf = sized(&cfg.fonts.title, 1.8, Some(800));
+    if let Some(t) = assets.text("NeonClip", &tf, "title", sc.scale, pal.accent, None) {
+        let (w, _) = sc.natural(&t);
+        sc.image_at("clip/title", &t, area.x + (area.w - w) / 2.0, area.y + area.h * 0.18 - 10.0, 1.0);
+    }
+    let f = sized(&cfg.fonts.ui, 1.25, None);
+    let kf = sized(&cfg.fonts.ui, 1.0, Some(700));
+    for (i, (r, (kind, preview, pinned))) in rows.iter().zip(items).enumerate() {
+        let on = i == sel;
+        let key = format!("clip/row{i}");
+        sc.rect(format!("{key}/bg"), *r, if on { faded(pal.accent, 0.18) } else { pal.surface }.to_f32());
+        if on {
+            sc.outline(&key, *r, 2.0, pal.accent.to_f32());
+        }
+        let tag = match kind.as_str() {
+            "image" => "IMG",
+            "files" => "FILES",
+            "text" => "TEXT",
+            _ => "DATA",
+        };
+        if let Some(t) = assets.text(tag, &kf, "ui", sc.scale, pal.accent_alt, None) {
+            let (_, h) = sc.natural(&t);
+            sc.image_at(&format!("{key}/kind"), &t, r.x + 16.0, r.center().y - h / 2.0, 1.0);
+        }
+        let label = if *pinned { format!("📌 {preview}") } else { preview.clone() };
+        if let Some(t) = assets.text(&label, &f, "ui", sc.scale, pal.text, Some(r.w - 120.0)) {
+            let (_, h) = sc.natural(&t);
+            sc.image_at(&format!("{key}/text"), &t, r.x + 96.0, r.center().y - h / 2.0, 1.0);
+        }
+    }
+    let hint = sized(&cfg.fonts.ui, 1.1, None);
+    if let Some(t) = assets.text(
+        "↑ ↓ choose · Enter or A copies it again · Delete removes · P pins · Esc closes",
+        &hint,
+        "ui",
+        sc.scale,
+        pal.text_dim,
+        None,
+    ) {
+        let (w, h) = sc.natural(&t);
+        sc.image_at("clip/hint", &t, area.x + (area.w - w) / 2.0, area.bottom() - h - area.h * 0.15, 1.0);
     }
 }
 
@@ -1240,6 +1301,17 @@ where
     let calibrate_target = neon.remotes.calibrating.map(crate::remote::Corner::target);
     let boot_view = BootView::of(neon);
     let osd = neon.osd_now();
+    let clip = neon.clipboard.overlay.map(|sel| {
+        let rows = neon.clipboard_rows(neon.grid.layout.output);
+        let items: Vec<(String, String, bool)> = neon
+            .clipboard
+            .history
+            .iter()
+            .take(rows.len())
+            .map(|e| (e.kind().to_owned(), e.preview(), e.pinned))
+            .collect();
+        (sel, rows, items)
+    });
     let battery = neon.cfg.power.show_battery.then(|| neon.power.supply.battery.clone()).flatten();
     let layout_badge = neon.layout_badge();
     let board_unread = if neon.cfg.board.badge { neon.board_unread } else { 0 };
@@ -2060,6 +2132,9 @@ where
     screen_overlays(&mut sc, assets, cfg, &pal, "primary", layout.output, tint, label);
     if let Some((tx, ty)) = calibrate_target {
         calibration_target(&mut sc, assets, cfg, &pal, layout.output, tx, ty);
+    }
+    if let Some((sel, rows, items)) = &clip {
+        draw_clipboard(&mut sc, assets, cfg, &pal, layout.output, *sel, rows, items);
     }
     if let Some((o, alpha)) = &osd {
         draw_osd(&mut sc, assets, cfg, &pal, layout.output, o, *alpha);

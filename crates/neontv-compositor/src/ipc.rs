@@ -29,6 +29,7 @@ pub const NAMESPACES: &[&str] = &[
     "picker",
     "power",
     "keyboard",
+    "clipboard",
 ];
 
 #[derive(Debug)]
@@ -775,6 +776,52 @@ impl Neon {
             "picker.state" => Ok(self.profiles_json()),
             "power.state" => Ok(self.power_json()),
             "keyboard.state" => Ok(self.keyboard_json()),
+            "clipboard.list" => Ok(self.clipboard_json()),
+            "clipboard.text" => {
+                let entry = match p.get("id").and_then(Value::as_u64) {
+                    Some(id) => self.clipboard.find(id),
+                    None => self.clipboard.history.front(),
+                };
+                match entry {
+                    Some(e) => Ok(json!({"id": e.id, "text": e.text(), "kind": e.kind()})),
+                    None => Err(RpcError::new(code::NOT_FOUND, "nothing copied")),
+                }
+            }
+            "clipboard.set" => match p.get("text").and_then(Value::as_str) {
+                Some(t) => Ok(json!({"id": self.clipboard_set_text(t)})),
+                None => Err(RpcError::invalid_params("`text` is required")),
+            },
+            "clipboard.use" => match p.get("id").and_then(Value::as_u64) {
+                Some(id) => self
+                    .clipboard_use(id)
+                    .map(|()| self.clipboard_json())
+                    .map_err(|e| RpcError::new(code::NOT_FOUND, e)),
+                None => Err(RpcError::invalid_params("`id` is required")),
+            },
+            "clipboard.delete" | "clipboard.pin" => match p.get("id").and_then(Value::as_u64) {
+                None => Err(RpcError::invalid_params("`id` is required")),
+                Some(id) => match self.clipboard.history.iter().position(|e| e.id == id) {
+                    None => Err(RpcError::new(code::NOT_FOUND, format!("no copy {id}"))),
+                    Some(i) => {
+                        if method == "clipboard.delete" {
+                            self.clipboard.history.remove(i);
+                        } else {
+                            self.clipboard.history[i].pinned = p.get("pinned").and_then(Value::as_bool).unwrap_or(true);
+                        }
+                        self.dirty = true;
+                        Ok(self.clipboard_json())
+                    }
+                },
+            },
+            "clipboard.clear" => {
+                self.clipboard.history.retain(|e| e.pinned);
+                self.dirty = true;
+                Ok(self.clipboard_json())
+            }
+            "clipboard.show" | "clipboard.hide" => {
+                self.clipboard_overlay(method == "clipboard.show");
+                Ok(self.clipboard_json())
+            }
             "keyboard.next" => {
                 let delta = p.get("delta").and_then(Value::as_i64).unwrap_or(1) as i32;
                 match self.next_keyboard_layout(delta) {

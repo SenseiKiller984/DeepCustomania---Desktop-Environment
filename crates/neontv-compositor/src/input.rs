@@ -177,6 +177,13 @@ impl Neon {
             }
             return;
         }
+        // NeonClip: a copy, or anywhere else to close it.
+        if self.clipboard.overlay.is_some() && !self.modal() {
+            if state == ButtonState::Pressed {
+                self.clipboard_click();
+            }
+            return;
+        }
         // The profile picker: a card, or anywhere else to keep who is here.
         if self.profiles.picker.is_some() && !self.modal() {
             if state == ButtonState::Pressed {
@@ -336,6 +343,22 @@ impl Neon {
                 neon.suppressed_keys.insert(code);
                 return FilterResult::Intercept(KeyAction::Boot);
             }
+            // And NeonClip's history (Delete removes a copy, P pins it).
+            if neon.clipboard.overlay.is_some() {
+                neon.suppressed_keys.insert(code);
+                match modified.as_str() {
+                    "delete" => neon.clipboard_edit(true),
+                    "p" => neon.clipboard_edit(false),
+                    _ => {}
+                }
+                return FilterResult::Intercept(match modified.as_str() {
+                    "up" => KeyAction::Nav(Dir::Up),
+                    "down" => KeyAction::Nav(Dir::Down),
+                    "return" | "kp_enter" | "space" => KeyAction::Activate,
+                    "escape" | "backspace" => KeyAction::Back,
+                    _ => KeyAction::None,
+                });
+            }
             // So does the profile picker.
             if neon.profiles.picker.is_some() {
                 neon.suppressed_keys.insert(code);
@@ -415,6 +438,11 @@ impl Neon {
         let now = self.now();
         if self.boot.active && !matches!(a, KeyAction::None | KeyAction::Vt(_)) {
             self.boot_press();
+            return;
+        }
+        if self.clipboard.overlay.is_some() && !matches!(a, KeyAction::None | KeyAction::Vt(_) | KeyAction::Binding(_))
+        {
+            self.clipboard_key(&a);
             return;
         }
         if self.profiles.picker.is_some() && !matches!(a, KeyAction::None | KeyAction::Vt(_) | KeyAction::Binding(_)) {
