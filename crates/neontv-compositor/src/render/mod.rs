@@ -1282,6 +1282,11 @@ where
         .iter()
         .filter_map(|id| Some((neon.prompt_placed(*id)?, neon.windows.get(id)?.window.clone())))
         .collect();
+    let ime_popups = {
+        let mut all = placed.clone();
+        all.extend(prompts.iter().map(|(p, _)| p.clone()));
+        neon.ime_popup_places(&all)
+    };
     let clock = clock_text(neon);
     let pal = Palette::new(&neon.assets);
     let cfg = &neon.cfg;
@@ -2125,6 +2130,22 @@ where
         }
     }
 
+    // ── input method popups (candidate lists) ──
+    for (surface, (x, y)) in &ime_popups {
+        let loc: Point<i32, Physical> = ((x * scale).round() as i32, (y * scale).round() as i32).into();
+        let mut elems: Vec<NeonElement<R>> =
+            smithay::backend::renderer::element::surface::render_elements_from_surface_tree(
+                sc.renderer,
+                surface,
+                loc,
+                Scale::from(scale),
+                1.0,
+                Kind::Unspecified,
+            );
+        elems.reverse();
+        sc.items.extend(elems);
+    }
+
     // `session.idle.dim_after_s`: darken everything but the pointer.
     if neon.protocols.idle.dimmed {
         sc.rect("idle/dim", layout.output, [0.0, 0.0, 0.0, 0.6]);
@@ -2264,6 +2285,11 @@ pub fn send_frames(neon: &mut Neon, output: &Output) {
     let map = layer_map_for_output(output);
     for l in map.layers() {
         l.send_frame(output, elapsed, Some(Duration::ZERO), |_, _| Some(output.clone()));
+    }
+    for s in neon.ime_popup_surfaces() {
+        smithay::desktop::utils::send_frames_surface_tree(&s, output, elapsed, Some(Duration::ZERO), |_, _| {
+            Some(output.clone())
+        });
     }
     for (ls, _) in neon.protocols.lock.surfaces.iter().filter(|(s, _)| s.alive()) {
         smithay::desktop::utils::send_frames_surface_tree(

@@ -226,9 +226,9 @@ In focus mode, keyboard and pointer go to the channel's windows. The back button
 | Shell clients | wlr-layer-shell (bars, notification daemons, launchers; exclusive keyboard focus) |
 | Buffers and scaling | wl_shm, linux-dmabuf (winit and udev backends), viewporter, fractional-scale |
 | Outputs | wl_output, xdg-output |
-| Clipboard | wl_data_device (drag and drop), primary selection, wlr data-control (clipboard managers) |
-| Text | text-input-v3 (NeonKeys is the input method) |
-| Input | cursor-shape, pointer constraints and relative pointer (games, emulators, remote desktops), keyboard-shortcuts-inhibit (the focused client gets every key, hotkeys included), tablet-v2 (drawing tablets: proximity, pressure, tilt, distance, rotation, slider, wheel, tip and buttons) |
+| Clipboard | wl_data_device (drag and drop), primary selection, wlr data-control and ext-data-control (clipboard managers; [4.11a](#411a-clipboard-neonclip)) |
+| Text | text-input-v3 (applications), input-method-v2 and virtual-keyboard-v1 (Fcitx5, IBus, on-screen keyboards; [4.10d](#410d-input-methods-fcitx5-ibus)); NeonKeys types through text-input itself |
+| Input | cursor-shape, pointer-gestures (two-finger swipes and pinches), pointer constraints and relative pointer (games, emulators, remote desktops), keyboard-shortcuts-inhibit (the focused client gets every key, hotkeys included), tablet-v2 (drawing tablets: proximity, pressure, tilt, distance, rotation, slider, wheel, tip and buttons) |
 | Session | ext-session-lock ([4.12](#412-locking-and-idle)), ext-idle-notify, idle-inhibit |
 | Colour | wlr-gamma-control ([4.11](#411-screens-neondisplays)) |
 | Capture | wlr-screencopy and ext-image-copy-capture with ext-image-capture-source (screens and single windows), into shm or dmabuf buffers ([4.13](#413-screen-capture)) |
@@ -291,6 +291,19 @@ Buttons run the gamepad actions of [4.9](#49-gamepads) (`remote.buttons`; by def
 Calibrate with the Options item's *Calibrate pointer* (or `remote.calibrate {"corner": "start"}`): aim at each of the two targets and press A; B cancels. The result is saved as `remote.calibration`; `{"corner": "reset"}` clears it.
 
 The compositor reads the remotes' input devices itself. `data/70-neontv-remote.rules` (installed by `make install` with `PREFIX=/usr`) lets the user at the seat open them; without it NeonRemote uses the session's device access where it can, and the buttons still work through libinput. Key presses libinput also sees from a remote are never typed. `remote.state` lists connected remotes (player, battery, Bluetooth address, whether the bar is in view); `remote.inject` feeds a virtual remote (buttons, IR dots, accelerometer, gyro) for scripts and tests.
+
+### 4.10d Input methods (Fcitx5, IBus)
+
+For Chinese, Japanese, Korean and other scripts typed by composing, and for third-party on-screen keyboards, NeonTV speaks the input-method side of Wayland text input (zwp_input_method_v2, with zwp_virtual_keyboard_v1), bridged to the text-input-v3 that applications use:
+
+- When an application's text field becomes active, the input method is told (`activate`), with the text around the cursor, why it last changed and what kind of field it is (password, number, e-mail…), and again whenever the application reports a change.
+- What the input method composes shows in the field as preedit text; what it commits (and the text it deletes around the cursor) goes into the field.
+- While a field is active the input method takes the keyboard (its keyboard grab gets the keymap, repeat rate and every key), after NeonTV's own hotkeys; it sends the keys it does not use back through a virtual keyboard. When the field goes away keys go straight to the application again.
+- Candidate lists are input-popup surfaces, drawn above the windows just under the text cursor (above it when there is no room below), kept on the screen.
+
+One input method at a time: a second one is told it is unavailable until the first quits. NeonKeys keeps typing through text fields alongside it.
+
+`input.ime.method` starts one with the session and restarts it if it fails: `fcitx5` (`fcitx5 --replace`), `ibus` (`ibus start --type wayland`) or `custom` (`input.ime.command`, which also replaces the default commands). With `input.ime.toolkit_env` (on by default) programs started from NeonTV get `XMODIFIERS`, `QT_IM_MODULE`, `QT_IM_MODULES`, `SDL_IM_MODULE` and `GLFW_IM_MODULE` so toolkits without Wayland input-method support (Qt 5, SDL, GLFW, X11 programs through Xwayland) reach it too; GTK uses text-input directly. `session.env` overrides them. Input methods started another way work the same. `ime.state` reports what is going on; the Options channel has it under Keyboard.
 
 ### 4.11 Screens (NeonDisplays)
 
@@ -813,6 +826,10 @@ Keyboard, mouse, touchpad and touch devices.
 | `input.gestures.swipe4.down` | string | `""` | Swipe down. |
 | `input.gestures.pinch_in` | string | `"home"` | Pinching three or more fingers together. |
 | `input.gestures.pinch_out` | string | `""` | Spreading three or more fingers apart. |
+| **`input.ime`** | table | | Input method (Fcitx5, IBus). |
+| `input.ime.method` | enum | `"none"` | The input method started with the session: `none`, `fcitx5`, `ibus` or `custom`. Values: `none` (No input method (NeonKeys still types through text fields)), `fcitx5` (Fcitx5), `ibus` (IBus), `custom` (`input.ime.command`). |
+| `input.ime.command` | array of string | `[]` | Command line for `custom`; for `fcitx5` and `ibus` it replaces the default command when set. |
+| `input.ime.toolkit_env` | boolean | `true` | Point toolkits that do not speak Wayland input methods (Qt 5, SDL, GLFW, X11 programs) at the input method through environment variables. |
 
 #### `[hotkeys]`
 
@@ -1258,6 +1275,8 @@ Clients can publish their own topics with `events.emit`. Topics in the daemon's 
 | `media.command` | `action`, `player`, `title`, `artist` |
 | `keyboard.layout` | `index`, `name`, `code` — the active keyboard layout changed |
 | `clipboard.changed` | `id`, `kind`, `preview` — something new is on the clipboard |
+| `ime.connected` | `connected` — an input method connected or went away |
+| `ime.commit` | `text` — the input method committed text to a field |
 | `input.gesture` | `kind` (`swipe`, `pinch`), `fingers`, `direction`, `action` — a shell gesture was recognised |
 | `power.changed` | as `power.state` — the battery, the plug or the profile changed |
 | `power.lid` | `closed`, `action`, `docked` |
@@ -1431,6 +1450,7 @@ The synthetic input methods exist for automation and tests (the headless backend
 | `media.state` | – | `players: [{bus, name, status, title, artist, album}]`, `active` |
 | `media.play_pause` / `play` / `pause` / `next` / `previous` / `stop` | `player` (optional) | sends it to the player; `player`, `action` |
 | `compositor.gesture` | `kind` (`swipe`, `pinch`, `hold`), `fingers` (3), `dx`, `dy`, `scale`, `cancelled`, `steps` | plays a touchpad gesture; `view`, `page` |
+| `ime.state` | – | `connected`, `active` (a field is composing), `grab` (it has the keyboard), `preedit`, `committed`, `surrounding: {text, cursor, anchor}`, `cursor` (the field's text cursor), `popups: [{x, y, w, h}]` |
 | `clipboard.list` | – | `persist`, `overlay`, `reading`, `primary` (its preview), `history: [{id, kind (text, image, files, other), preview, mimes, bytes, pinned}]` |
 | `clipboard.text` | `id` (default the newest) | `id`, `text`, `kind` |
 | `clipboard.set` | `text` | makes it the clipboard; `id` |

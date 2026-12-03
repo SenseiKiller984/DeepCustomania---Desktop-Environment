@@ -12,6 +12,7 @@
 //! The panel is laid out in rows of keys with widths in units; letters
 //! follow `keys.layout`, `?123` switches to symbols.
 
+use crate::ime::FieldState;
 use crate::state::Neon;
 use neontv_config::schema::{KeysAutoShow, KeysLayout};
 use neontv_grid::{Point, Rect};
@@ -202,8 +203,42 @@ pub enum InputKind {
 pub struct TextInputData {
     pending_enable: Mutex<Option<bool>>,
     pending_purpose: Mutex<Option<ContentPurpose>>,
+    /// Surrounding text, change cause, content type and cursor rectangle,
+    /// as set since the last commit, and as applied (for input methods).
+    pending_field: Mutex<PendingField>,
+    field: Mutex<FieldState>,
     /// Commits so far (`done` echoes it).
     serial: Mutex<u32>,
+}
+
+#[derive(Debug, Default)]
+struct PendingField {
+    /// `enable` resets the state.
+    reset: bool,
+    surrounding: Option<(String, i32, i32)>,
+    cause: Option<u32>,
+    content: Option<(u32, u32)>,
+    cursor: Option<(i32, i32, i32, i32)>,
+}
+
+impl PendingField {
+    fn apply(self, to: &mut FieldState) {
+        if self.reset {
+            *to = FieldState::default();
+        }
+        if let Some(s) = self.surrounding {
+            to.surrounding = Some(s);
+        }
+        // The cause is "input method" unless the client says otherwise.
+        to.cause = self.cause.unwrap_or(0);
+        if let Some((hint, purpose)) = self.content {
+            to.hint = hint;
+            to.purpose = purpose;
+        }
+        if let Some(c) = self.cursor {
+            to.cursor = Some(c);
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -248,6 +283,11 @@ impl Keys {
 
     pub fn text_input_active(&self) -> bool {
         self.active.as_ref().is_some_and(Resource::is_alive)
+    }
+
+    /// The surface whose text field is active.
+    pub fn text_input_surface(&self) -> Option<&WlSurface> {
+        self.entered.as_ref().filter(|_| self.text_input_active())
     }
 }
 
@@ -390,6 +430,28 @@ impl Neon {
         true
     }
 
+    /// An input method's edit, applied to the active text-input: delete
+    /// around the cursor, insert, show a preedit; then `done`.
+    pub fn text_input_apply(
+        &mut self,
+        delete: Option<(u32, u32)>,
+        commit: Option<String>,
+        preedit: Option<(String, i32, i32)>,
+    ) {
+        let Some(ti) = self.keys.active.clone().filter(Resource::is_alive) else { return };
+        let serial = ti.data::<TextInputData>().map_or(0, |d| *d.serial.lock().expect("not poisoned"));
+        if let Some((t, begin, end)) = preedit.filter(|(t, _, _)| !t.is_empty()) {
+            ti.preedit_string(Some(t), begin, end);
+        }
+        if let Some((before, after)) = delete {
+            ti.delete_surrounding_text(before, after);
+        }
+        if let Some(t) = commit {
+            ti.commit_string(Some(t));
+        }
+        ti.done(serial);
+    }
+
     /// Keyboard focus moved: text-input `leave`/`enter`.
     pub fn text_input_focus(&mut self, surface: Option<&WlSurface>) {
         if self.keys.entered.as_ref() == surface {
@@ -400,8 +462,11 @@ impl Neon {
                 ti.leave(&old);
             }
         }
-        if self.keys.active.take().is_some() && self.keys.auto_shown {
-            self.keys_show(false, true);
+        if self.keys.active.take().is_some() {
+            self.ime_field(false, FieldState::default());
+            if self.keys.auto_shown {
+                self.keys_show(false, true);
+            }
         }
         self.keys.purpose = None;
         if let Some(new) = surface {
@@ -487,10 +552,26 @@ impl Dispatch<ZwpTextInputV3, TextInputData> for Neon {
     ) {
         use zwp_text_input_v3::Request;
         match request {
-            Request::Enable => *data.pending_enable.lock().expect("not poisoned") = Some(true),
+            Request::Enable => {
+                *data.pending_enable.lock().expect("not poisoned") = Some(true);
+                *data.pending_field.lock().expect("not poisoned") =
+                    PendingField { reset: true, ..PendingField::default() };
+            }
             Request::Disable => *data.pending_enable.lock().expect("not poisoned") = Some(false),
-            Request::SetContentType { purpose, .. } => {
-                *data.pending_purpose.lock().expect("not poisoned") = purpose.into_result().ok();
+            Request::SetContentType { hint, purpose } => {
+                let purpose = purpose.into_result().ok();
+                *data.pending_purpose.lock().expect("not poisoned") = purpose;
+                data.pending_field.lock().expect("not poisoned").content =
+                    Some((hint.into_result().map_or(0, |h| h.bits()), purpose.map_or(0, u32::from)));
+            }
+            Request::SetSurroundingText { text, cursor, anchor } => {
+                data.pending_field.lock().expect("not poisoned").surrounding = Some((text, cursor, anchor));
+            }
+            Request::SetTextChangeCause { cause } => {
+                data.pending_field.lock().expect("not poisoned").cause = cause.into_result().ok().map(u32::from);
+            }
+            Request::SetCursorRectangle { x, y, width, height } => {
+                data.pending_field.lock().expect("not poisoned").cursor = Some((x, y, width, height));
             }
             Request::ShowInputPanel => neon.keys_show(true, false),
             Request::HideInputPanel => neon.keys_show(false, false),
@@ -501,7 +582,13 @@ impl Dispatch<ZwpTextInputV3, TextInputData> for Neon {
                     neon.keys.purpose = Some(p);
                     neon.dirty = true;
                 }
-                match data.pending_enable.lock().expect("not poisoned").take() {
+                let field = {
+                    let mut f = data.field.lock().expect("not poisoned");
+                    std::mem::take(&mut *data.pending_field.lock().expect("not poisoned")).apply(&mut f);
+                    f.clone()
+                };
+                let enable = data.pending_enable.lock().expect("not poisoned").take();
+                match enable {
                     Some(true) if focused => {
                         neon.keys.active = Some(ti.clone());
                         neon.ipc.emit("keys.text_input", serde_json::json!({"active": true}));
@@ -519,6 +606,11 @@ impl Dispatch<ZwpTextInputV3, TextInputData> for Neon {
                     }
                     _ => {}
                 }
+                if neon.keys.active.as_ref() == Some(ti) {
+                    neon.ime_field(true, field);
+                } else if enable == Some(false) {
+                    neon.ime_field(false, FieldState::default());
+                }
             }
             _ => {}
         }
@@ -528,6 +620,7 @@ impl Dispatch<ZwpTextInputV3, TextInputData> for Neon {
         neon.keys.inputs.retain(|t| t != ti);
         if neon.keys.active.as_ref() == Some(ti) {
             neon.keys.active = None;
+            neon.ime_field(false, FieldState::default());
             if neon.keys.auto_shown {
                 neon.keys_show(false, true);
             }

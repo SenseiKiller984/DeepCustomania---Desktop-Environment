@@ -24,6 +24,7 @@
 * **NeonDisplays**: arrange screens side by side by dragging them in Options (or mirror them), with resolution, refresh rate, rotation, fractional scaling (wp-fractional-scale-v1) and a channel per extra screen; night light through wlr-gamma-control with a schedule.
 * **Capture and tablets**: ext-image-copy-capture (screens and single windows) and dmabuf screencopy for fast recorders, plus drawing tablets (tablet-v2).
 * **NeonKeys**: an on-screen keyboard for the sofa, used with any pointer, and the compositor's input method (text-input-v3) so it comes up by itself in text fields.
+* **Input methods**: Fcitx5, IBus and third-party on-screen keyboards (input-method-v2, virtual-keyboard) compose CJK and other scripts in any text-input-v3 application, with candidate popups at the text cursor; `input.ime` starts one with the session.
 * **NeonRemote**: IR-pointer remotes (paired over Bluetooth in Options; the kernel's hid-wiimote driver) point at the screen through a sensor bar, with roll correction, calibration, a gyro air-mouse fallback, gestures (tilt, shake, flick) and every button mappable.
 * **Moving tiles and preview cards**: hold a tile (or A+B on a remote) and drag it to a new slot; activating a tile first shows its NeonPreview card with Start and Menu and the channel's own jingle.
 * **NeonBoot**: the start-up logo and sound, then live checks that everything started (service, configuration, screens, controls, sound, start-up programs, storage, battery) with a verdict, a notice and "Press A to continue".

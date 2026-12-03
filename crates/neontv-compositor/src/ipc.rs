@@ -30,6 +30,7 @@ pub const NAMESPACES: &[&str] = &[
     "power",
     "keyboard",
     "clipboard",
+    "ime",
 ];
 
 #[derive(Debug)]
@@ -317,7 +318,7 @@ impl Neon {
         self.configure_all();
         self.update_focus();
         self.sync_console_feed();
-        let autostart = self.cfg.session.autostart.clone();
+        let autostart = self.autostart_specs();
         self.autostart.reconcile(&autostart);
         // neontvd's configuration is in: autostart may begin.
         self.autostart.arm();
@@ -776,6 +777,7 @@ impl Neon {
             "picker.state" => Ok(self.profiles_json()),
             "power.state" => Ok(self.power_json()),
             "keyboard.state" => Ok(self.keyboard_json()),
+            "ime.state" => Ok(self.ime_json()),
             "clipboard.list" => Ok(self.clipboard_json()),
             "clipboard.text" => {
                 let entry = match p.get("id").and_then(Value::as_u64) {

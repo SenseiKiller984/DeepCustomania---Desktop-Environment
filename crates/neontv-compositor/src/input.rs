@@ -317,8 +317,14 @@ impl Neon {
             let code = handle.raw_code();
             // A `grp:` option may have switched layouts.
             neon.pending_layout = Some(handle.xkb().lock().unwrap().active_layout().0);
+            let serialized = (
+                mods.serialized.depressed,
+                mods.serialized.latched,
+                mods.serialized.locked,
+                mods.serialized.layout_effective,
+            );
             if state == KeyState::Released {
-                return if neon.suppressed_keys.remove(&code) {
+                return if neon.suppressed_keys.remove(&code) || neon.ime_key(code.raw(), false, time, serialized) {
                     FilterResult::Intercept(KeyAction::None)
                 } else {
                     FilterResult::Forward
@@ -383,6 +389,11 @@ impl Neon {
                     return FilterResult::Intercept(KeyAction::None);
                 }
                 Match::None => {}
+            }
+            // An input method composing for the focused text field gets the
+            // keys (it sends back what it does not use).
+            if client_focus && neon.ime_key(code.raw(), true, time, serialized) {
+                return FilterResult::Intercept(KeyAction::None);
             }
             // Without a focused client the keyboard drives the grid.
             if client_focus || mods.ctrl || mods.alt || mods.logo {

@@ -165,6 +165,8 @@ pub struct Neon {
     pub last_motion_usec: u64,
     /// NeonClip: copies that outlive their applications, and the overlay.
     pub clipboard: crate::clipboard::Clipboard,
+    /// The input method (Fcitx5, IBus...) bridged to text fields.
+    pub ime: crate::ime::Ime,
     /// A pointer press on the shell, waiting for its release or a hold.
     pub press: Option<crate::input::Press>,
     pub press_id: u64,
@@ -211,6 +213,7 @@ impl Neon {
         let displays = crate::displays::Displays::new(dh);
         let tablet_manager = smithay::wayland::tablet_manager::TabletManagerState::new::<Neon>(dh);
         let keys = crate::keys::Keys::new(dh);
+        let ime = crate::ime::Ime::new(dh);
         let viewporter_state = ViewporterState::new::<Self>(dh);
         let mut seat: Seat<Self> = seat_state.new_wl_seat(dh, "seat0");
         let kb = &cfg.input.keyboard;
@@ -300,6 +303,7 @@ impl Neon {
             gesture: None,
             last_motion_usec: 0,
             clipboard: crate::clipboard::Clipboard::default(),
+            ime,
             press: None,
             press_id: 0,
             ipc,
@@ -1051,6 +1055,7 @@ impl Neon {
             argv.split_first().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "empty command"))?;
         let mut cmd = std::process::Command::new(prog);
         cmd.args(args)
+            .envs(self.cfg.input.ime.env())
             .envs(&self.cfg.session.env)
             .env("WAYLAND_DISPLAY", &self.socket_name)
             .stdin(std::process::Stdio::null())

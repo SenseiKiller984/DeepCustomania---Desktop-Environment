@@ -178,6 +178,9 @@ fn check(c: &Config) -> Checker {
     {
         k.fail("input.pointer.accel_curve", "needs points of increasing speed with positive factors");
     }
+    if c.input.ime.method == crate::schema::ImeMethod::Custom && c.input.ime.command.is_empty() {
+        k.fail("input.ime.command", "is required for the `custom` input method");
+    }
     k.range("clipboard.history", f64::from(c.clipboard.history), 1.0, 500.0);
     k.range("clipboard.max_mb", f64::from(c.clipboard.max_mb), 1.0, 1024.0);
     k.range("power.low_percent", f64::from(c.power.low_percent), 0.0, 100.0);

@@ -12,6 +12,7 @@ pub mod gamepad;
 pub mod gestures;
 pub mod handlers;
 pub mod hotkeys;
+pub mod ime;
 pub mod input;
 pub mod ipc;
 pub mod keyboard;
@@ -173,7 +174,7 @@ pub fn run(args: Args) -> anyhow::Result<()> {
 
     telemetry::start(&handle)?;
     gamepad::start(&handle)?;
-    neon.autostart.reconcile(&neon.cfg.session.autostart.clone());
+    neon.autostart.reconcile(&neon.autostart_specs());
     autostart::start(&handle)?;
     protocols::start(&handle)?;
     displays::start(&handle)?;

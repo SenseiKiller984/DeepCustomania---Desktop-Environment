@@ -86,6 +86,9 @@ pub struct Protocols {
     pub ext_data_control: smithay::wayland::selection::ext_data_control::DataControlState,
     pub toplevels: ForeignToplevelListState,
     pub toplevel_handles: BTreeMap<WindowId, ForeignToplevelHandle>,
+    /// zwp_virtual_keyboard_v1: input methods send the keys they do not
+    /// handle back through it.
+    pub virtual_keyboard: smithay::wayland::virtual_keyboard::VirtualKeyboardManagerState,
 }
 
 impl std::fmt::Debug for Protocols {
@@ -122,6 +125,10 @@ impl Protocols {
             ),
             toplevels: ForeignToplevelListState::new::<Neon>(dh),
             toplevel_handles: BTreeMap::new(),
+            virtual_keyboard: smithay::wayland::virtual_keyboard::VirtualKeyboardManagerState::new::<Neon, _>(
+                dh,
+                |_| true,
+            ),
         }
     }
 }
@@ -415,6 +422,7 @@ impl smithay::wayland::selection::ext_data_control::DataControlHandler for Neon 
     }
 }
 smithay::delegate_ext_data_control!(Neon);
+smithay::delegate_virtual_keyboard_manager!(Neon);
 
 impl ForeignToplevelListHandler for Neon {
     fn foreign_toplevel_list_state(&mut self) -> &mut ForeignToplevelListState {

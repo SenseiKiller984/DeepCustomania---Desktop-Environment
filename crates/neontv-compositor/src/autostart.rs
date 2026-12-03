@@ -175,6 +175,13 @@ pub fn start(handle: &LoopHandle<'static, Neon>) -> anyhow::Result<()> {
 }
 
 impl Neon {
+    /// `session.autostart`, and the input method (`input.ime`).
+    pub fn autostart_specs(&self) -> Vec<Spec> {
+        let mut specs = self.cfg.session.autostart.clone();
+        specs.extend(self.cfg.input.ime.autostart());
+        specs
+    }
+
     pub fn tick_autostart(&mut self) {
         if !self.autostart.armed {
             if self.ipc.socket_path().is_none() || self.start.elapsed() >= GRACE {

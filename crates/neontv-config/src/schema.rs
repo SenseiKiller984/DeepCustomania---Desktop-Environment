@@ -1375,6 +1375,81 @@ section! {
     }
 }
 
+choice! {
+    pub enum ImeMethod {
+        /// No input method (NeonKeys still types through text fields).
+        #[default]
+        None,
+        /// Fcitx5.
+        Fcitx5,
+        /// IBus.
+        Ibus,
+        /// `input.ime.command`.
+        Custom,
+    }
+}
+
+section! {
+    /// An input method for Chinese, Japanese, Korean and other scripts typed through composition, or a third-party on-screen keyboard.
+    pub struct Ime {
+        /// The input method started with the session: `none`, `fcitx5`, `ibus` or `custom`.
+        pub method: ImeMethod,
+        /// Command line for `custom`; for `fcitx5` and `ibus` it replaces the default command when set.
+        pub command: Vec<String>,
+        /// Point toolkits that do not speak Wayland input methods (Qt 5, SDL, GLFW, X11 programs) at the input method through environment variables.
+        #[default = true]
+        pub toolkit_env: bool,
+    }
+}
+
+impl Ime {
+    /// The command that starts the input method (in the foreground).
+    pub fn command_line(&self) -> Option<Vec<String>> {
+        let default: &[&str] = match self.method {
+            ImeMethod::None => return None,
+            ImeMethod::Fcitx5 => &["fcitx5", "--replace"],
+            ImeMethod::Ibus => &["ibus", "start", "--type", "wayland"],
+            ImeMethod::Custom => &[],
+        };
+        let cmd = if self.command.is_empty() {
+            default.iter().map(|s| (*s).to_owned()).collect()
+        } else {
+            self.command.clone()
+        };
+        (!cmd.is_empty()).then_some(cmd)
+    }
+
+    /// The autostart entry for the input method.
+    pub fn autostart(&self) -> Option<Autostart> {
+        Some(Autostart {
+            name: "input method".into(),
+            cmd: self.command_line()?,
+            delay_ms: 0,
+            restart: Restart::OnFailure,
+        })
+    }
+
+    /// Environment for programs started in the session (`session.env`
+    /// goes on top).
+    pub fn env(&self) -> Vec<(&'static str, &'static str)> {
+        let name = match self.method {
+            _ if !self.toolkit_env => return Vec::new(),
+            ImeMethod::Fcitx5 => "fcitx",
+            ImeMethod::Ibus => "ibus",
+            ImeMethod::None | ImeMethod::Custom => return Vec::new(),
+        };
+        let (xmods, qt) =
+            if name == "fcitx" { ("@im=fcitx", "wayland;fcitx;ibus") } else { ("@im=ibus", "wayland;ibus") };
+        vec![
+            ("XMODIFIERS", xmods),
+            ("QT_IM_MODULE", name),
+            ("QT_IM_MODULES", qt),
+            ("SDL_IM_MODULE", name),
+            ("GLFW_IM_MODULE", "ibus"),
+        ]
+    }
+}
+
 section! {
     pub struct Gestures {
         /// Touchpad swipes and pinches with three or more fingers belong to the shell; fewer go to the application under the pointer.
@@ -1485,6 +1560,8 @@ section! {
         pub touch: Touch,
         /// Touchpad gestures.
         pub gestures: Gestures,
+        /// Input method (Fcitx5, IBus).
+        pub ime: Ime,
     }
 }
 

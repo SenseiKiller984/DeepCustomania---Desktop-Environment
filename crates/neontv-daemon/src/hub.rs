@@ -1510,7 +1510,8 @@ impl Hub {
             cwd: Option<String>,
         }
         let p: P = params(req)?;
-        let session = &self.engine.config().session;
+        let config = self.engine.config();
+        let session = &config.session;
         let mut argv = if p.terminal { session.terminal.clone() } else { Vec::new() };
         argv.extend(p.cmd);
         let Some((prog, args)) = argv.split_first() else {
@@ -1518,6 +1519,7 @@ impl Hub {
         };
         let mut cmd = tokio::process::Command::new(prog);
         cmd.args(args)
+            .envs(config.input.ime.env())
             .envs(&session.env)
             .envs(&p.env)
             .env("NEONTV_SOCKET", &self.socket_path)

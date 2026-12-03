@@ -787,6 +787,17 @@ up = "keyboard"
 # Swipe down.
 down = ""
 
+# Input method (Fcitx5, IBus).
+[input.ime]
+# The input method started with the session: `none`, `fcitx5`, `ibus` or `custom`. One of: none,
+# fcitx5, ibus, custom.
+method = "none"
+# Command line for `custom`; for `fcitx5` and `ibus` it replaces the default command when set.
+command = []
+# Point toolkits that do not speak Wayland input methods (Qt 5, SDL, GLFW, X11 programs) at the
+# input method through environment variables.
+toolkit_env = true
+
 # Key bindings. Every binding invokes an IPC method.
 [hotkeys]
 # Master switch for all bindings.
